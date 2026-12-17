@@ -1,0 +1,145 @@
+# skydive-win
+
+**skydive-win** 是 [Open Skydive](https://github.com/Valen-Team/open-skydive)（Apache-2.0）的 Windows 修改版：保留原有的语音/文字控制桌面、练习画布与 MCP 能力，并新增全自动模式、豆包 Seed-Realtime 实时屏幕流、双模式设置和棋类/游戏自动化支持。
+
+- **中文说明（详细）:** [docs/skydive-win.zh-CN.md](docs/skydive-win.zh-CN.md)
+- **English guide:** [docs/skydive-win.md](docs/skydive-win.md)
+- **实时模式配置:** 在 `.env` 中填写 `SKYDIVE_REALTIME_API_KEY`（不要提交），然后到控制设置选择 **实时模式**。
+- **实测:** 单轮实时决策约 2–4 秒，完整落子约 4–6 秒，约 60 秒完成 6 个合法象棋红方回合（Windows）；限制与安全说明见文档。
+
+> 为兼容上游打包与安装路径，应用内名称仍为 **Open Skydive**。下面是上游 README；其中的下载与 Release 链接指向原项目。
+
+---
+
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/media/wordmark-dark.svg">
+    <img src="docs/media/wordmark.svg" width="390" alt="Open Skydive">
+  </picture>
+</p>
+
+<p align="center">
+  <a href="https://github.com/Valen-Team/open-skydive/releases/latest"><img src="https://img.shields.io/github/v/release/Valen-Team/open-skydive?style=flat&amp;color=3964FE&amp;labelColor=1E232C" alt="最新版本"></a>
+  <a href="#download"><img src="https://img.shields.io/badge/Platforms-macOS%20%7C%20Windows%20%7C%20Linux-3964FE?style=flat&amp;labelColor=1E232C" alt="macOS、Windows、Linux"></a>
+  <a href="https://github.com/Valen-Team/open-skydive/actions/workflows/ci.yml"><img src="https://github.com/Valen-Team/open-skydive/actions/workflows/ci.yml/badge.svg" alt="CI"></a>
+  <a href="LICENSE"><img src="https://img.shields.io/badge/License-Apache_2.0-555555?style=flat&amp;labelColor=1E232C" alt="Apache 2.0"></a>
+</p>
+
+<p align="center"><b>边说边操作，随时接管桌面。</b><br>用中文或英文控制桌面，也可以打字。语音在本机识别，点击前由你确认。</p>
+
+<p align="center"><a href="README.md">English</a> · <b>简体中文</b>　<a href="#news">版本动态</a> · <a href="#download">下载安装</a> · <a href="#first-run">立即体验</a> · <a href="#build">从源码运行</a> · <a href="docs/getting-started.zh-CN.md">图文指南</a> · <a href="#mcp">MCP</a></p>
+
+<a id="product-demo"></a>
+<p align="center">
+  <img src="docs/media/open-skydive-demo-zh.gif" width="840" alt="连续切换 Chrome 设置，打开电音模式，把两人连座改成三人连座，最后移动鼠标接管桌面">
+  <br><a href="docs/media/open-skydive-demo-zh.gif?raw=true">查看 32 秒动图</a> · <a href="https://github.com/Valen-Team/open-skydive/releases/download/v0.5.0/open-skydive-demo-zh.mp4"><b>下载 80 秒有声演示</b></a>（MP4，约 12 MB）
+  <br><sub>桌面实录剪辑，使用合成语音和脚本确认。海报编辑由脚本提交本地指令。</sub>
+</p>
+
+<a id="news"></a>
+
+## News · 版本动态
+
+- **[v0.5.0](https://github.com/Valen-Team/open-skydive/releases/tag/v0.5.0)** · 2026-12-17　用中文下指令时，可以停顿后继续说，也可以中途改口。改进了 Windows 高分屏截图和输入焦点处理。
+- **[v0.4.1 预览版](https://github.com/Valen-Team/open-skydive/releases/tag/v0.4.1)** · 2026-12-16　启动页可选单脑或双脑，也可以直接进入离线练习，无需密钥。
+- **[v0.4.0](https://github.com/Valen-Team/open-skydive/releases/tag/v0.4.0)** · 2026-12-15　新增「夜航现场」练习、语音包安装引导和模型连接测试。
+
+<a id="download"></a>
+
+## 下载安装
+
+安装 **Open Skydive 0.5.0** 后，点 **进入练习画布**。离线文字练习无需 API 密钥或桌面权限。
+
+| 平台 | 安装包 | 首次打开 |
+| --- | --- | --- |
+| macOS · Apple 芯片 | [下载 DMG](https://github.com/Valen-Team/open-skydive/releases/download/v0.5.0/Open-Skydive-0.5.0-mac-arm64.dmg) | 打开磁盘映像，把 **Open Skydive** 拖入「应用程序」。本版未经 Apple 公证。如果系统拦截，按 [macOS 首次打开步骤](docs/packaging.md#macos-first-launch)操作。 |
+| Windows · x64 | [下载 EXE](https://github.com/Valen-Team/open-skydive/releases/download/v0.5.0/Open-Skydive-0.5.0-windows-x64.exe) | 运行安装程序，再从「开始」菜单打开 **Open Skydive**。安装程序未签名，系统可能显示 SmartScreen 提示。 |
+| Debian / Ubuntu · x64 | [下载 DEB](https://github.com/Valen-Team/open-skydive/releases/download/v0.5.0/open-skydive_0.5.0_amd64.deb) | 安装后从应用菜单打开 **Open Skydive**。控制桌面需要 X11。 |
+
+[0.5.0 全部下载](https://github.com/Valen-Team/open-skydive/releases/tag/v0.5.0) · [SHA-256 校验和](https://github.com/Valen-Team/open-skydive/releases/download/v0.5.0/SHA256SUMS.txt) · [安装和排障](docs/packaging.md) · [历史版本](https://github.com/Valen-Team/open-skydive/releases)
+
+<a id="first-run"></a>
+
+## 一分钟上手
+
+在桌面应用的练习画布中打开 **♫ 夜航现场**，也可以[直接打开在线画布](https://valen-team.github.io/open-skydive/demo/)或[下载单文件 HTML](https://github.com/Valen-Team/open-skydive/releases/download/v0.5.0/open-skydive.html)离线体验。
+
+1. **改海报。** 点 **♫ 夜航现场 → 海报**，粘贴指令后按 **Enter**。
+
+   ```text
+   把海报底色换成奶油黄，日期改到8月24日，把 ALL NIGHT 贴纸贴到唱片上
+   ```
+
+   核对黄色底色、**08.24** 和唱片上的贴纸。点 **导出** 保存可编辑的海报。
+2. **换连座。** 点 **选座**，先输入 `选两个连座，越靠前越好`，再输入 `我们三个人坐第三排中间`，核对座位从 **A4–A5** 换到 **C4–C6**。
+
+<a id="local"></a>
+
+### 用本地指令控制浏览器
+
+1. 下载[徒步手册](docs/field-guide-zh.html?raw=true)，用浏览器打开。在应用画布点 **控制电脑 → 框选工作区**，框住网页。
+2. 选 **本地指令**，关闭 **只标注，不操作**，点 **开启主屏控制**。
+3. 点击网页让它获得焦点。在浮动条输入 `查找，然后输入“日落山脊”`，按 Enter 并逐步确认。你会看到出发时间 **17:40**。
+
+## 使用视觉模型
+
+1. **选模式**　先选 **单脑**，填写 DeepSeek API 密钥。**双脑** 默认还会把工作区截图和语音转写发给 Valen，核对意图、点击位置和操作结果。
+2. **选范围**　先关闭敏感窗口。点 **允许截图并开启桌面控制** 会共享整个主屏。只想分享某个区域，请改从 **更多设置 → 模型连接** 填写密钥，再框选工作区。
+3. **下指令**　可以直接打字。想用语音，先下载约 134 MB 的中英文语音包，再点麦克风。让目标窗口获得焦点，先试试 `圈出搜索框`。
+
+**接管与退出**　点击前核对位置，键盘输入会发到当前焦点窗口。移动鼠标暂停。按一次 **Esc** 中断当前任务，一秒内按两次 **Esc** 退出桌面控制。
+
+<a id="privacy"></a>
+
+**数据与费用**　使用视觉模型时，服务商会收到截图、指令、转写片段和近期操作，可能计费。若开启提前定位，打开麦克风时就会向 DeepSeek 发送一张主屏截图。[模型配置、权限与排障](docs/getting-started.zh-CN.md) · [环境变量](.env.example)
+
+<a id="build"></a>
+
+## 从源码运行
+
+在有图形界面的电脑上安装 Node.js 22.12 或更高版本和 npm，再运行以下命令。macOS 和 Windows 的桌面控制仍属实验功能。
+
+```sh
+git clone https://github.com/Valen-Team/open-skydive.git
+cd open-skydive
+npm ci
+npx install-electron
+npm start
+```
+
+<a id="mcp"></a>
+
+## 开发与集成
+
+- [用 MCP 接入 Claude Code、Codex 或 Cursor](docs/mcp.md) · [测试](docs/testing.md) · [性能实测](docs/performance.md) · [构建安装包](docs/packaging.md#build-from-source)
+- [项目文档](https://valen-team.github.io/zh-Hans/open-skydive/) · [Hugging Face](https://huggingface.co/spaces/Valen-Team/Open-Skydive?lang=zh) · [Valen-Decision](https://github.com/Valen-Team/Valen) · [Roller](https://github.com/Valen-Team/Roller)
+
+Open Skydive 是 [Valen Team](https://github.com/Valen-Team) 独立开发的 [OpenAI Skydive](https://openai.com/index/meet-skydive/) 开源替代方案，与 OpenAI 无隶属关系。[技术观察与局限](docs/observations.md) · [Apache 2.0 许可证](LICENSE)
+
+## 社区交流
+
+### 加入微信群
+
+欢迎扫码加入 **Open Skydive 交流群**！分享你用语音完成的桌面操作、交流使用技巧，或告诉我们你希望下一个版本支持什么。
+
+<p align="center">
+  <a href="docs/media/wechat-group.png"><img src="docs/media/wechat-group-compact.svg" width="172" height="172" alt="用微信扫码加入 Open Skydive 交流群"></a>
+  <br><sub>请在 2026 年 12 月 22 日前扫码。若已过期，欢迎在 <a href="https://github.com/Valen-Team/open-skydive/issues">Issues</a> 留言提醒我们更新。</sub>
+</p>
+
+### 贡献者
+
+感谢每一位为 Open Skydive 编写代码、完善文档和测试桌面操作的朋友！[查看全部贡献者](https://github.com/Valen-Team/open-skydive/graphs/contributors)
+
+<table>
+  <tr>
+    <td align="center"><a href="https://github.com/Liuziyu77"><img src="https://github.com/Liuziyu77.png?size=128" width="64" height="64" alt="Liuziyu77"><br><sub><b>Liuziyu77</b></sub></a></td>
+    <td align="center"><a href="https://github.com/SYuan03"><img src="https://github.com/SYuan03.png?size=128" width="64" height="64" alt="SYuan03"><br><sub><b>SYuan03</b></sub></a></td>
+    <td align="center"><a href="https://github.com/yuhangzang"><img src="https://github.com/yuhangzang.png?size=128" width="64" height="64" alt="yuhangzang"><br><sub><b>yuhangzang</b></sub></a></td>
+    <td align="center"><a href="https://github.com/caseclose"><img src="https://github.com/caseclose.png?size=128" width="64" height="64" alt="caseclose"><br><sub><b>caseclose</b></sub></a></td>
+    <td align="center"><a href="https://github.com/qiaowoo"><img src="https://github.com/qiaowoo.png?size=128" width="64" height="64" alt="qiaowoo"><br><sub><b>qiaowoo</b></sub></a></td>
+    <td align="center"><a href="https://github.com/FreeCodeBaby"><img src="https://github.com/FreeCodeBaby.png?size=128" width="64" height="64" alt="FreeCodeBaby"><br><sub><b>FreeCodeBaby</b></sub></a></td>
+    <td align="center"><a href="https://github.com/o0stinger0o"><img src="https://github.com/o0stinger0o.png?size=128" width="64" height="64" alt="o0stinger0o"><br><sub><b>o0stinger0o</b></sub></a></td>
+    <td align="center"><a href="https://github.com/cbbtoagi"><img src="https://github.com/cbbtoagi.png?size=128" width="64" height="64" alt="cbbtoagi"><br><sub><b>cbbtoagi</b></sub></a></td>
+  </tr>
+</table>

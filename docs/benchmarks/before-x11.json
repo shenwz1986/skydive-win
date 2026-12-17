@@ -1,0 +1,125 @@
+{
+  "version": "0.2.0",
+  "mode": "local",
+  "speed": "fast",
+  "screen": [
+    1440,
+    900
+  ],
+  "distancePx": 1079,
+  "from": "approval",
+  "percentile": "nearest rank, successful trials only",
+  "successes": 12,
+  "attempts": 12,
+  "successRate": 1,
+  "pointerMs": {
+    "p50": 282.7,
+    "p95": 295.4
+  },
+  "clickMs": {
+    "p50": 352.3,
+    "p95": 358.4
+  },
+  "warmup": [
+    {
+      "command": "click 875,625",
+      "ok": true,
+      "pointerMs": 279.2,
+      "clickMs": 351.3,
+      "clicks": 1
+    },
+    {
+      "command": "click 125,625",
+      "ok": true,
+      "pointerMs": 284.8,
+      "clickMs": 361.1,
+      "clicks": 1
+    }
+  ],
+  "trials": [
+    {
+      "command": "click 875,625",
+      "ok": true,
+      "pointerMs": 282.6,
+      "clickMs": 354.5,
+      "clicks": 1
+    },
+    {
+      "command": "click 125,625",
+      "ok": true,
+      "pointerMs": 281.4,
+      "clickMs": 353.6,
+      "clicks": 1
+    },
+    {
+      "command": "click 875,625",
+      "ok": true,
+      "pointerMs": 284.6,
+      "clickMs": 352.6,
+      "clicks": 1
+    },
+    {
+      "command": "click 125,625",
+      "ok": true,
+      "pointerMs": 282.7,
+      "clickMs": 351.6,
+      "clicks": 1
+    },
+    {
+      "command": "click 875,625",
+      "ok": true,
+      "pointerMs": 295.4,
+      "clickMs": 357.3,
+      "clicks": 1
+    },
+    {
+      "command": "click 125,625",
+      "ok": true,
+      "pointerMs": 279.3,
+      "clickMs": 358.4,
+      "clicks": 1
+    },
+    {
+      "command": "click 875,625",
+      "ok": true,
+      "pointerMs": 287,
+      "clickMs": 350.8,
+      "clicks": 1
+    },
+    {
+      "command": "click 125,625",
+      "ok": true,
+      "pointerMs": 282.1,
+      "clickMs": 352.2,
+      "clicks": 1
+    },
+    {
+      "command": "click 875,625",
+      "ok": true,
+      "pointerMs": 288.9,
+      "clickMs": 351.7,
+      "clicks": 1
+    },
+    {
+      "command": "click 125,625",
+      "ok": true,
+      "pointerMs": 284.9,
+      "clickMs": 349.5,
+      "clicks": 1
+    },
+    {
+      "command": "click 875,625",
+      "ok": true,
+      "pointerMs": 285.6,
+      "clickMs": 352.3,
+      "clicks": 1
+    },
+    {
+      "command": "click 125,625",
+      "ok": true,
+      "pointerMs": 268.1,
+      "clickMs": 356.2,
+      "clicks": 1
+    }
+  ]
+}

@@ -1,0 +1,45 @@
+{
+  "platform": "Linux x86_64 / X11 / isolated Chrome for Testing 159.0.8154.6",
+  "debSha256": "83022840a895dfffdd841f9ef558eeb9308a3e4adfaab90b1056008579c1c9b5",
+  "planner": "deepseek-flash",
+  "thinking": false,
+  "prelocate": false,
+  "approval": "scripted after checking exact target and order",
+  "fixture": "flite rms, 16 kHz mono with 5800 ms lead and 5 s tail",
+  "commands": {
+    "todos": "Click on the Active button then click on the Completed button then click on the All button",
+    "settings": "Click on Appearance then click on Performance then click on System"
+  },
+  "fields": [
+    "task",
+    "brain",
+    "recorded",
+    "completed",
+    "speechReadyMs",
+    "firstVoiceMs",
+    "proposalMs",
+    "firstClickMs",
+    "verifiedMs",
+    "taskMs",
+    "approvalWaitMs",
+    "requests",
+    "visualReviewerMs",
+    "clicksMs",
+    "preparationUsed"
+  ],
+  "offsets": "firstVoiceMs, proposalMs, firstClickMs, verifiedMs and clicksMs use the last audible packet as zero. Negative offsets precede that packet. All other timings are durations.",
+  "rows": [
+    ["todos","single",true,true,4426,-4370,-1796,-1656,1191,5561,[35,34,23],3,[],[-1656,562,1175],true],
+    ["settings","single",true,true,4434,-3860,-1397,-1250,1692,5552,[32,32,29],3,[],[-1250,845,1674],true],
+    ["todos","dual",true,true,4575,-4358,-1626,-1476,1826,6184,[32,30,28],6,[357,781,627],[-1476,882,1797],true],
+    ["settings","dual",true,true,4307,-3860,-1445,-1296,1411,5271,[37,41,22],6,[511,416,445],[-1296,699,1394],true],
+    ["todos","dual",false,true,4608,-4350,-1777,-527,1274,5624,[33,26,23],6,[1610,365,453],[-527,575,1257],true],
+    ["settings","dual",false,true,4463,-3860,-895,-576,1656,5516,[34,26,30],8,[525,717,554,548],[-576,839,1630],false],
+    ["todos","single",false,true,4753,-4364,-1779,-1634,1225,5589,[29,20,24],3,[],[-1634,570,1205],true],
+    ["settings","single",false,true,4374,-3850,-905,-764,1528,5378,[34,20,19],4,[],[-764,735,1512],false],
+    ["todos","single",false,true,4368,-4369,-1790,-1655,1314,5683,[29,28,31],3,[],[-1655,616,1295],true],
+    ["settings","single",false,true,4482,-3850,-695,-550,2379,6229,[37,21,18],4,[],[-550,1577,2352],false],
+    ["todos","dual",false,true,4482,-4366,-1602,-1457,1339,5705,[38,27,30],6,[623,479,355],[-1457,636,1315],true],
+    ["settings","dual",false,true,4436,-3860,-880,-737,1744,5604,[37,32,26],8,[506,535,460,598],[-737,915,1728],false]
+  ]
+}

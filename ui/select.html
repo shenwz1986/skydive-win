@@ -1,0 +1,15 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; style-src 'self' 'unsafe-inline'; object-src 'none'">
+<title>Open Skydive</title>
+<style>
+body{margin:0;cursor:crosshair;overflow:hidden;user-select:none;height:100vh;background:#12244544;font:500 15px system-ui}
+body.drag{background:rgba(0,0,0,0.005)}
+p{position:fixed;top:4vh;left:50%;transform:translateX(-50%);background:#152341ee;color:white;border-radius:18px;padding:11px 22px;pointer-events:none;box-shadow:0 10px 40px #07162538}
+#box{pointer-events:none;position:absolute;outline:2px solid #5686ff;box-shadow:0 0 0 9999px #0b20476e}
+</style>
+</head>
+<body><div id="box" hidden></div><p></p><script type="module" src="./select.mjs"></script></body>
+</html>

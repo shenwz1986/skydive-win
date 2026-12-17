@@ -1,0 +1,57 @@
+{
+  "name": "skydive-win",
+  "productName": "Open Skydive",
+  "private": true,
+  "version": "0.5.0",
+  "license": "Apache-2.0",
+  "description": "Steer a desktop with speech, text and live annotations. Windows-focused fork with full-auto mode, Doubao Seed-Realtime screen streaming and game automation.",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/shenwz1986/skydive-win.git"
+  },
+  "homepage": "https://github.com/shenwz1986/skydive-win#readme",
+  "bugs": {
+    "url": "https://github.com/shenwz1986/skydive-win/issues"
+  },
+  "type": "module",
+  "main": "desktop/main.mjs",
+  "bin": {
+    "open-skydive-mcp": "./desktop/mcp.mjs"
+  },
+  "engines": {
+    "node": ">=22.12.0"
+  },
+  "scripts": {
+    "start": "electron .",
+    "mcp": "node desktop/mcp.mjs",
+    "doctor": "node tools/doctor.mjs",
+    "demo": "node tools/demo.mjs",
+    "test": "node --test tests/*.test.mjs",
+    "test:ui": "node tools/check-ui.mjs",
+    "test:desktop": "node tools/check-desktop.mjs",
+    "test:dual-brain": "node tools/check-dual-brain.mjs",
+    "test:single-brain": "node tools/check-single-brain.mjs",
+    "test:moon": "node tools/check-moon.mjs",
+    "test:setup": "node tools/check-setup.mjs",
+    "voice:install": "node tools/voice-install.mjs",
+    "build:demo": "node tools/build-demo.mjs",
+    "package:installer": "node tools/build-installers.mjs",
+    "benchmark:streaming": "node tools/benchmark-streaming.mjs",
+    "benchmark:x11": "node tools/benchmark-x11.mjs",
+    "benchmark:speech": "node tools/benchmark-speech.mjs",
+    "package:linux": "node tools/package-desktop.mjs",
+    "demo:workflow": "node tools/demo-workflow.mjs",
+    "test:x11": "node tools/check-x11.mjs"
+  },
+  "dependencies": {
+    "koffi": "3.5.0",
+    "sherpa-onnx-node": "2.0.4",
+    "ws": "^8.23.3"
+  },
+  "devDependencies": {
+    "electron": "45.7.0",
+    "esbuild": "0.28.2",
+    "playwright-core": "1.66.0",
+    "prettier": "3.10.3"
+  }
+}

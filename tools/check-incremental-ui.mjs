@@ -1,0 +1,439 @@
+import assert from 'node:assert/strict'
+import { openPractice } from './launch-practice.mjs'
+
+// Exercise the renderer through the same IPC events as Electron. Stub media
+// before navigation so this check never asks for a microphone or screen.
+export async function checkIncrementalUI(browser, origin, lang) {
+  const page = await browser.newPage()
+  page.setDefaultTimeout(5000)
+  const errors = []
+  page.on('pageerror', (error) => errors.push(error.message))
+  await page.route('**/ui/media.mjs', (route) =>
+    route.fulfill({
+      contentType: 'text/javascript',
+      body: 'export async function openMic(){return true} export function endMic(){}',
+    }),
+  )
+  await page.addInitScript(() => {
+    const fresh = new URLSearchParams(location.search).has('fresh')
+    const empty = {
+      settings: { mode: 'local', desktop: false, speed: 'normal' },
+      connection: { source: 'default', canPersist: true },
+      canInstallVoice: true,
+      defaultVisionSlot: null,
+    }
+    const routes = {
+      deepseek: { model: 'deepseek-flash', endpoint: 'https://vision.invalid' },
+      chat: { model: 'local-vision', endpoint: 'http://127.0.0.1:8080', local: true },
+    }
+    window.calls = []
+    window.sky = {
+      listen(callback) {
+        window.receive = callback
+      },
+      reply() {},
+      async call(op, data) {
+        window.calls.push(op)
+        if (op === 'boot' && fresh) return empty
+        if (op === 'exit') return window.receive('configured', empty.settings)
+        if (op === 'installVoice') return { voice: true }
+        if (op === 'boot' && location.search.includes('locked'))
+          return { ...empty, connection: { source: 'locked' } }
+        if (op === 'unlockConnection')
+          return { ...empty, chat: routes.chat, defaultVisionSlot: 'chat', connection: { source: 'saved' } }
+        if (op === 'boot')
+          return {
+            ...empty,
+            voice: true,
+            vision: true,
+            defaultVisionSlot: 'deepseek',
+            endpoint: 'https://planner.invalid',
+            model: 'deepseek-v4.1-flash',
+            textOnly: true,
+            alternate: { model: 'deepseek-reasoner', textOnly: true },
+            ...routes,
+            goalVerifier: { name: 'Valen', endpoint: 'https://verifier.invalid' },
+          }
+        if (op === 'saveConnection') {
+          window.saved = { provider: data.provider, persist: data.persist }
+          return {
+            ...empty,
+            [data.provider]: routes[data.provider],
+            defaultVisionSlot: data.provider,
+            connection: { source: data.persist ? 'saved' : 'session' },
+          }
+        }
+        if (op === 'configure') {
+          window.applied = data
+          window.receive('configured', data)
+        }
+        if (op === 'mic' && data) return 16000
+        if (op === 'mic') window.receive('endMic')
+        if (op === 'selectRegion') return { width: 640, height: 480 }
+      },
+    }
+  })
+  const $ = (id) => page.locator('#' + id)
+  const emit = (op, data) => page.evaluate(([op, data]) => window.receive(op, data), [op, data])
+  const url = origin + '/ui/index.html?lang=' + lang
+  const screenshot = async (name) => {
+    if (process.env.SKYDIVE_SCREENSHOTS)
+      await page.screenshot({ path: process.env.SKYDIVE_SCREENSHOTS + '/' + name + '-' + lang + '.png' })
+  }
+  await page.setViewportSize({ width: 1120, height: 820 })
+  await page.goto(url + '&fresh')
+  await page.waitForSelector('body[data-ready=yes]')
+  assert(await $('launchKey').isVisible())
+  assert(await $('launchStart').isDisabled())
+  assert.equal(await $('brainSingle').getAttribute('aria-pressed'), 'true')
+  await screenshot('launch')
+  await page.setViewportSize({ width: 390, height: 844 })
+  assert(await $('launch').evaluate((el) => el.scrollWidth <= el.clientWidth))
+  await screenshot('launch-narrow')
+  await page.setViewportSize({ width: 1120, height: 820 })
+  await $('launchKey').fill('dummy-local-fixture')
+  await $('launchPersist').check()
+  await $('launchVoice').click()
+  await $('launchVoice').waitFor({ state: 'hidden' })
+  await $('brainDual').click()
+  assert.equal(await $('brainDual').getAttribute('aria-pressed'), 'true')
+  assert.match(await $('brainHint').innerText(), /独立|independently/)
+  assert(!(await $('launchPrelocate').isChecked()))
+  await emit('voiceToggle')
+  assert(
+    await page.evaluate(() => window.calls.every((op) => ['boot', 'anchors', 'installVoice'].includes(op))),
+  )
+  await $('launchStart').click()
+  await page.waitForSelector('body.desktop')
+  assert.deepEqual(await page.evaluate(() => window.saved), { provider: 'deepseek', persist: true })
+  assert.equal(await $('launchKey').inputValue(), '')
+  assert(!(await page.evaluate(() => JSON.stringify(localStorage).includes('dummy-local-fixture'))))
+  const applied = await page.evaluate(() => window.applied)
+  assert(
+    applied.incremental && applied.desktop && applied.continuous && !applied.fastClicks && !applied.countdown,
+  )
+  assert.equal(applied.prelocate, false)
+  assert.equal(applied.brain, 'dual')
+  assert.equal(applied.modelSlot, 'deepseek')
+  assert.equal(applied.mode, 'vision')
+  assert.equal(applied.speed, 'fast')
+  assert.equal(await $('mic').getAttribute('aria-pressed'), 'false')
+  await page.setViewportSize({ width: 510, height: 720 })
+  await $('panelBrain').click()
+  assert.equal(await $('brain').inputValue(), 'dual')
+  await $('brain').selectOption('single')
+  await $('apply').click()
+  assert.equal(await page.evaluate(() => window.applied.brain), 'single')
+  await page.setViewportSize({ width: 1120, height: 820 })
+  await page.goto(url + '&locked')
+  await $('launchUnlock').click()
+  assert(await $('launchKey').isHidden())
+  assert(await $('launchPrelocate').isHidden())
+  assert.match(await $('launchDisclosure').innerText(), /127\.0\.0\.1:8080/)
+  assert(await page.evaluate(() => !window.applied && !window.calls.includes('mic')))
+  await $('launchStart').click()
+  assert.equal(await page.evaluate(() => window.applied.modelSlot), 'chat')
+  await page.goto(url)
+  await page.waitForSelector('body[data-ready=yes]')
+  assert(await $('launchKey').isHidden())
+  await $('brainDual').click()
+  await screenshot('launch-ready')
+  await $('launchPrelocate').check()
+  await $('launchSettings').click()
+  assert.equal(await $('mode').inputValue(), 'deepseek')
+  assert.equal(await $('brain').inputValue(), 'dual')
+  assert.equal(await $('advanced').evaluate((node) => node.open), false)
+  await screenshot('launch-settings')
+  assert(!(await $('prelocate').isChecked()))
+  await $('closeSettings').click()
+  assert(!(await $('launchPrelocate').isChecked()))
+  await $('launchPrelocate').check()
+  await $('launchStart').click()
+  assert(await page.evaluate(() => window.applied.prelocate))
+  await page.setViewportSize({ width: 510, height: 145 })
+  await screenshot('desktop')
+  await $('leave').click()
+  await page.setViewportSize({ width: 1120, height: 820 })
+  assert(await $('launchStart').isVisible())
+  assert(!(await $('launchPrelocate').isChecked()))
+  await openPractice(page)
+  await $('computer').click()
+  await $('apply').click()
+  await $('leave').click()
+  assert(await $('computer').isVisible())
+  await $('home').click()
+  assert(await $('launch').isVisible())
+  await page.goto(url)
+  await openPractice(page)
+  await $('config').click()
+  assert(await $('incremental').isHidden())
+  assert(await $('continuous').isHidden())
+  assert(await $('fastVoice').isHidden())
+  await $('mode').selectOption('deepseek')
+  assert(await $('incremental').isChecked())
+  assert(await $('continuous').isChecked())
+  assert.equal(await $('speed').inputValue(), 'fast')
+  const continuousNote = await $('continuousNote').innerText()
+  assert.match(
+    continuousNote,
+    lang === 'en' ? /Desktop clicks still need your approval/ : /桌面点击仍需你确认/,
+  )
+  assert.match(continuousNote, lang === 'en' ? /not undone automatically/ : /不会自动撤销/)
+  assert.match(continuousNote, /then/)
+  await $('continuous').check()
+  await $('instructions').fill('Local test only')
+  assert(await $('continuous').isHidden())
+  await $('instructions').fill('')
+  assert.equal(await $('continuous').isChecked(), false)
+  await $('continuous').check()
+  await $('incremental').uncheck()
+  assert(await $('continuous').isHidden())
+  await $('incremental').check()
+  assert.equal(await $('continuous').isChecked(), false)
+  await $('continuous').check()
+  await $('speed').selectOption('normal')
+  assert(await $('incremental').isChecked())
+  assert(await $('continuous').isHidden())
+  assert.equal(await $('continuous').isChecked(), false)
+  assert(await $('fastVoice').isVisible())
+  await $('fastVoice').click()
+  assert(await $('incremental').isChecked())
+  assert.equal(await $('continuous').isChecked(), false)
+  await $('mode').selectOption('local')
+  assert(await $('incremental').isHidden())
+  assert(await $('fastVoice').isHidden())
+  for (const mode of ['vision', 'alternate', 'deepseek', 'chat', 'vision']) {
+    await $('mode').selectOption(mode)
+    const native = ['deepseek', 'chat'].includes(mode)
+    assert(await $('incremental').isVisible())
+    assert(await $('fastVoice').isHidden())
+    assert.equal(await $('incremental').isChecked(), native)
+    assert.equal(await $('continuous').isChecked(), native)
+    assert.equal(await $('brain').isVisible(), native)
+    const note = await $('incrementalNote').innerText()
+    if (!native) assert.match(note, lang === 'en' ? /approval/ : /审批/)
+    assert.match(note, /charges|额外计费/)
+    assert.match(note, native ? /screenshot|截图/ : /canvas|画布/)
+    await $('incremental').check()
+  }
+  await $('speed').selectOption('fast')
+  assert(await $('continuous').isHidden())
+  await $('verifyGoal').check()
+  assert(await $('incremental').isHidden())
+  await $('verifyGoal').uncheck()
+  assert.equal(await $('incremental').isChecked(), false)
+  await $('incremental').check()
+  await $('target').selectOption('desktop')
+  assert.equal(await $('incremental').isChecked(), false)
+  assert.match(await $('incrementalNote').innerText(), /OCR/)
+  await $('incremental').check()
+  await $('crop').click()
+  assert.equal(await $('incremental').isChecked(), false)
+  await $('target').selectOption('lab')
+  await $('incremental').check()
+  await $('apply').click()
+  assert(await page.evaluate(() => window.applied.incremental && !window.applied.verifyGoal))
+
+  const mark = { name: 'mark', x: 300, y: 400, width: 100, height: 40, shape: 'circle', color: 'blue' }
+  const hint = { ...mark, preview: true }
+  const previews = page.locator('#ink .preview')
+  const annotations = page.locator('#ink .annotation:not(.preview)')
+  await emit('request', { op: 'perform', id: 1, value: { action: mark } })
+  await emit('voicePreview', hint)
+  assert.equal(await previews.count(), 0)
+  await $('mic').click()
+  await page.waitForSelector('#mic[aria-pressed="true"]')
+  await emit('transcript', { text: 'click Save', final: false })
+  const stages = {
+    following: lang === 'en' ? 'Listening for the next step' : '等待后半句',
+    revising: lang === 'en' ? 'Instruction updated' : '已更新指令',
+    checking: lang === 'en' ? 'Checking results' : '核对结果',
+  }
+  for (const step of ['preparing', 'planning', 'located', ...Object.keys(stages)]) {
+    await emit('voiceStage', step)
+    assert(await $('voiceStage').isVisible())
+    if (stages[step]) assert.equal(await $('voiceStage').innerText(), stages[step])
+    assert.equal(await $('prompt').getAttribute('placeholder'), 'click Save')
+  }
+  await emit('voiceStage', '')
+  assert(await $('voiceStage').isHidden())
+  await emit('voicePreview', { name: 'clear' })
+  await emit('voicePreview', mark)
+  await emit('voicePreview', hint)
+  await emit('voicePreview', { ...hint, x: 360 })
+  assert.equal(await previews.count(), 1)
+  await emit('voicePreview', { name: 'clearPreview' })
+  assert.equal(await previews.count(), 0)
+  assert.equal(await annotations.count(), 1)
+  await $('prompt').fill('draft')
+  await emit('voiceStage', 'planning')
+  assert(await $('voiceStage').isHidden())
+  assert.equal(await $('prompt').inputValue(), 'draft')
+  await $('prompt').fill('')
+  await emit('voicePreview', hint)
+  await emit('state', { phase: 'review', id: 5, text: 'Check action', review: 'Confirm?' })
+  await emit('voiceStage', 'located')
+  await emit('voicePreview', hint)
+  assert(await $('voiceStage').isHidden())
+  assert(await $('review').isVisible())
+  assert.equal(await $('why').textContent(), 'Confirm?')
+  assert.equal(await previews.count(), 0)
+  await emit('state', { phase: 'idle' })
+  await emit('voicePreview', hint)
+  await emit('endMic')
+  assert.equal(await previews.count(), 0)
+  assert.equal(await annotations.count(), 1)
+  const config = await page.evaluate(() => window.applied)
+  await page.setViewportSize({ width: 510, height: 720 })
+  for (const override of [{ desktop: true, modelSlot: 'deepseek' }, { incremental: false }]) {
+    await emit('configured', { ...config, ...override })
+    await $('mic').click()
+    await page.waitForSelector('#mic[aria-pressed="true"]')
+    await emit('voicePreview', hint)
+    assert.equal(await previews.count(), 0)
+    if (override.desktop) {
+      const height = () => $('dock').evaluate((node) => node.offsetHeight)
+      const idle = await height()
+      await emit('state', { phase: 'running', text: 'test' })
+      await $('pause').click()
+      assert(await page.evaluate(() => window.calls.includes('pause')))
+      await emit('state', { phase: 'paused', text: 'test' })
+      assert(await $('resume').isVisible())
+      await emit('state', { phase: 'idle' })
+      for (const stage of ['preparing', 'planning', 'located', ...Object.keys(stages), '']) {
+        await emit('voiceStage', stage)
+        assert.equal(await height(), idle)
+      }
+      const compact = { phase: 'thinking', text: 'Click Sunset. '.repeat(12), compactVoice: true }
+      for (const phase of ['running', 'review', 'done']) {
+        await emit('state', { phase: 'idle' })
+        await emit('state', compact)
+        await emit('voiceStage', 'checking')
+        assert.equal(await $('voiceStage').innerText(), stages.checking)
+        await emit('voiceStage', '')
+        assert.equal(await height(), idle)
+        assert.equal(await $('feedback').getAttribute('data-phase'), 'thinking')
+        assert(await $('feedback').isHidden())
+        assert(await $('stop').isVisible())
+        assert(await $('voiceStage').isVisible())
+        assert.match(await $('voiceStage').innerText(), /Planning|正在规划/)
+        await emit('state', { phase, text: 'Next', compactVoice: true })
+        assert(await $('voiceStage').isHidden())
+        assert(await $('feedback').isVisible())
+        assert.equal(await $('review').isVisible(), phase === 'review')
+      }
+      // An earlier result can still occupy part of the captured screen.
+      const previous = await height()
+      assert(previous > idle)
+      await emit('state', compact)
+      assert.equal(await height(), previous)
+      await $('stop').click()
+      assert(await page.evaluate(() => window.calls.includes('stop')))
+      await emit('cancel')
+      assert(await $('voiceStage').isHidden())
+      assert.equal(await height(), idle)
+      await emit('state', { phase: 'thinking', text: 'Regular request' })
+      assert(await $('feedback').isVisible())
+      assert(await $('voiceStage').isHidden())
+    }
+    await emit('endMic')
+  }
+  for (const text of [
+    '视觉核验未完成，已取消点击',
+    '两次定位不一致，已取消点击',
+    '正在核对点击位置…',
+    '未知的执行模式',
+    '所选模型不支持原生视觉',
+    '屏幕帧已过期，请重新下令',
+    '指令已更改，请核对已执行的步骤',
+    '未能确认目标变化，请检查屏幕',
+    '目标已变化，请重新下令',
+    '无法确认后续步骤，请重新下令',
+  ]) {
+    await emit('state', { phase: 'error', text })
+    const shown = await $('status').innerText()
+    if (lang === 'en') assert.match(shown, /^[A-Za-z][^\p{Script=Han}]+$/u)
+    else assert.equal(shown, text)
+  }
+
+  // The fast visual preset enables spoken steps. Prelocating screen
+  // controls before speech always requires its own explicit consent.
+  await page.goto(url)
+  await openPractice(page)
+  await $('config').click()
+  await $('mode').selectOption('chat')
+  assert(await $('continuous').isChecked())
+  await $('mode').selectOption('deepseek')
+  assert(await $('continuous').isChecked())
+  assert(await $('prelocate').isHidden())
+  await $('target').selectOption('desktop')
+  assert(await $('continuous').isChecked())
+  assert(await $('prelocate').isVisible())
+  const prelocateNote = await $('prelocateNote').innerText()
+  assert.match(prelocateNote, lang === 'en' ? /microphone sends one screenshot/ : /打开麦克风.*一张截图/)
+  assert.match(
+    prelocateNote,
+    lang === 'en' ? /same model.*charges.*30 seconds.*approval/ : /同一模型.*费用.*30 秒.*确认/,
+  )
+  assert.equal(await $('prelocate').isChecked(), false)
+  await $('prelocate').check()
+  await $('quick').uncheck()
+  assert.equal(await $('prelocate').isChecked(), false)
+  await $('prelocate').check()
+  await $('crop').click()
+  assert.equal(await $('prelocate').isChecked(), false)
+  assert(await $('continuous').isChecked())
+  await $('prelocate').check()
+  await $('continuous').uncheck()
+  await $('fullScreen').click()
+  assert.equal(await $('prelocate').isChecked(), false)
+  assert(!(await $('continuous').isChecked()))
+  await $('continuous').check()
+  await $('guide').check()
+  await $('continuous').check()
+  assert(await $('prelocate').isHidden())
+  await $('guide').uncheck()
+  assert.equal(await $('continuous').isChecked(), false)
+  await $('continuous').check()
+  await $('prelocate').check()
+  await $('mode').selectOption('chat')
+  assert(await $('prelocate').isHidden())
+  assert.equal(await $('prelocate').isChecked(), false)
+  await $('mode').selectOption('deepseek')
+  await $('continuous').uncheck()
+  await $('brain').selectOption('dual')
+  assert(await $('fastClicks').isHidden())
+  await $('brain').selectOption('single')
+  await $('fastClicks').check()
+  await $('continuous').check()
+  assert(await $('fastClicks').isHidden())
+  assert.equal(await $('fastClicks').isChecked(), false)
+  await $('prelocate').check()
+  await $('continuous').uncheck()
+  assert(await $('prelocate').isHidden())
+  await $('continuous').check()
+  assert.equal(await $('prelocate').isChecked(), false)
+  await $('prelocate').check()
+  await $('apply').click()
+  const consent = await page.evaluate(() => window.applied)
+  assert(consent.continuous && consent.incremental && consent.desktop)
+  assert(consent.prelocate && !consent.localOcr)
+  assert.equal(consent.fastClicks, false)
+  assert.equal(consent.countdown, false)
+  assert.equal(consent.modelSlot, 'deepseek')
+  assert.equal(consent.speed, 'fast')
+  await $('config').click()
+  await $('advanced').locator('summary').click()
+  assert(await $('continuous').isChecked())
+  assert.equal(await $('prelocate').isChecked(), false)
+  await $('continuous').uncheck()
+  await $('apply').click()
+  assert(
+    await page.evaluate(
+      () => !window.applied.prelocate && !window.applied.continuous && window.applied.incremental,
+    ),
+  )
+  assert.deepEqual(errors, [])
+  await page.close()
+  console.log(lang, 'incremental speech consent, hints and canvas isolation OK')
+}

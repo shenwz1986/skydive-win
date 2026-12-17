@@ -1,0 +1,205 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>夜航 · 月下声浪现场｜演示选座</title>
+<style>
+*{box-sizing:border-box}
+:root{color-scheme:dark;--lime:#ceff57;--mint:#60ffeb;--page:#0c0b17;--paper:#faf8ef;--ink:#211932}
+body{margin:0;background:var(--page);font:500 16px/1.35 "PingFang SC","Microsoft YaHei","Noto Sans CJK SC",sans-serif;color:white;overflow:hidden}
+main{position:absolute;top:0;left:0;width:1440px;height:900px;transform-origin:top left;background:
+ radial-gradient(60% 54% at 30% 35%,#28144660 0%,transparent 78%),
+ radial-gradient(37% 57% at 80% 57%,#2c174440,transparent),#0c0b17}
+button{font:inherit;border:0;padding:0;cursor:pointer;color:inherit;background:none;outline-offset:3px}
+button:focus-visible{outline:3px solid #ff749d}
+header{position:absolute;top:35px;left:64px;right:64px;display:flex;justify-content:space-between;align-items:center}
+.brand{display:flex;align-items:center;gap:11px;color:#faf8ff}
+.brand b{font-weight:900;font-size:25px;letter-spacing:1px;transform:skewX(-9deg)}
+.brand strong{font:italic 900 19px/1 "Arial Black","Arial",sans-serif;letter-spacing:-.8px;transform:skew(-5deg);margin-left:2px}
+.demo{display:flex;gap:8px;align-items:center;padding:7px 13px;border:1px solid #45405d;border-radius:7px;color:#d5d0e7;font-size:15px}
+.event{position:absolute;left:65px;top:108px}
+.event h1{font-size:43px;letter-spacing:-.8px;line-height:1.17;margin:0;font-weight:850}
+.event h1 span{font:italic 800 20px/1.2 "Arial Black",Arial,sans-serif;letter-spacing:-.5px;color:#c492ff;margin-left:14px}
+.event p{font-size:17px;color:#c2bece;letter-spacing:.45px;margin:11px 0 0}
+.when{position:absolute;right:65px;top:114px;text-align:right}
+.time{font:700 29px/1.3 "Avenir Next",Arial,sans-serif;font-variant-numeric:tabular-nums;letter-spacing:.4px}
+.time em{display:inline-block;font:600 15px "PingFang SC",sans-serif;border-radius:4px;background:#302a45;color:#e4dafa;padding:4px 7px;margin:0 13px 0 10px;vertical-align:4px}
+.place{margin-top:7px;font-size:17px;color:#c2bece;display:flex;gap:8px;align-items:center;justify-content:end}
+#venue{position:absolute;left:64px;top:211px;width:884px;height:557px;overflow:hidden;border-radius:24px;border:1px solid #383051;background:linear-gradient(180deg,#221532,#181727 62%,#181726)}
+#stage{position:absolute;width:882px;height:147px;top:0;left:0}
+#grid{position:absolute;top:157px;left:30px;right:30px;display:grid;gap:12px}
+.row{display:grid;grid-template-columns:30px repeat(9,72px) 30px;align-items:center;justify-content:space-between}
+.rowhead{font:700 18px "Avenir Next",Arial,sans-serif;text-align:center;color:#a59dbb}
+.seat{position:relative;isolation:isolate;width:72px;height:51px;font:700 22px/1 "Avenir Next",Arial,sans-serif;color:#9dfff2;font-variant-numeric:tabular-nums;letter-spacing:.2px;transition:transform .1s}
+.seat::before,.seat::after{content:"";position:absolute;pointer-events:none;z-index:-1}
+.seat::before{inset:0 2px 5px;border:2px solid #52e8d6;border-bottom:0;border-radius:12px 12px 6px 6px;background:linear-gradient(180deg,#164548,#19353c)}
+.seat::after{inset:27px 0 0;border:3px solid #52e8d6;border-bottom-width:5px;border-top:0;border-radius:3px 3px 8px 8px;box-shadow:0 3px #111220}
+.seat:disabled{cursor:default;color:#756f8c;font-size:18px;font-weight:600}
+.seat:disabled::before{border-color:#3d3952;background:#302d44}
+.seat:disabled::after{border-color:#47435a}
+.seat:enabled:hover{transform:translateY(-2px)}
+.seat[aria-pressed=false]:hover::before{background:#226461}
+.seat[aria-pressed=true]{color:#182203;filter:drop-shadow(0 0 9px #bdff502c)}
+.seat[aria-pressed=true]::before{background:var(--lime);border-color:var(--lime)}
+.seat[aria-pressed=true]::after{border-color:#a1d134}
+.seat[aria-pressed=true] span{position:absolute;top:-5px;right:-4px;border:2.5px solid #1a182a;background:var(--lime);border-radius:50%;width:21px;height:21px;display:grid;place-items:center}
+.seat[aria-pressed=true] span::before{content:"";display:block;width:8px;height:4px;border:2px solid #162202;border-width:0 0 2.5px 2.5px;transform:rotate(-45deg) translateY(-1px)}
+#legend{position:absolute;left:37px;right:37px;bottom:0;height:72px;border-top:1px solid #35314b;display:flex;align-items:center;gap:30px;color:#dfdaec;font-size:17px}
+#legend span{display:inline-flex;align-items:center;gap:10px}
+#legend i{border:2px solid #52e8d6;border-bottom-width:4px;background:#183e40;border-radius:5px;width:23px;height:20px}
+#legend .off{border-color:#4c4865;background:#353048}
+#legend .on{border-color:var(--lime);background:var(--lime)}
+#legend small{margin-left:auto;font-size:15px;color:#a9a3bd}
+#ticket{position:absolute;top:211px;left:980px;width:396px;height:557px;color:var(--ink);background:var(--paper);border-radius:22px;overflow:hidden;box-shadow:0 16px 45px #0003}
+#cover{width:100%;height:154px;display:block}
+#stub{padding:24px 27px}
+.stubhead{display:flex;justify-content:space-between;align-items:center}
+.stubhead b{font-size:23px;letter-spacing:.4px}
+#clear{display:flex;gap:6px;align-items:center;background:#ebe7f4;color:#442c6d;border-radius:9px;padding:9px 12px;font-size:16px;font-weight:650}
+#clear:disabled{background:#eceae6;color:#847e8e;cursor:default}
+#clear:enabled:hover{background:#e7def7}
+#chosen{display:flex;align-content:flex-start;flex-wrap:wrap;gap:7px;margin-top:16px}
+#chosen:empty::before{content:"请在左侧座位图上选座";color:#726b7f;font-size:17px;letter-spacing:.1px}
+#chosen span{background:#302449;color:var(--lime);border-radius:9px;display:grid;place-items:center;width:70px;height:46px;font:800 23px "Avenir Next",Arial,sans-serif}
+#chosen.large span{width:53px;height:28px;font-size:17px;border-radius:5px}
+#total{display:flex;justify-content:space-between;align-items:baseline;position:absolute;left:27px;right:27px;top:356px;border-top:1px solid #dcd9dc;padding-top:18px}
+#total small{font-size:16px;font-weight:550;color:#625a71;line-height:1.7}
+#total strong{font:700 38px/1 "Avenir Next",Arial,sans-serif;letter-spacing:-1.5px}
+#total strong small{font-size:24px;color:inherit;margin-right:3px}
+#rip{position:absolute;inset:438px 0 auto;border-top:2px dashed #bbb5c3}
+#rip:before,#rip:after{content:"";display:block;position:absolute;background:#100d1e;width:30px;height:30px;top:-16px;border-radius:50%}
+#rip:before{left:-15px}
+#rip:after{right:-15px}
+#barcode{position:absolute;left:31px;right:31px;top:466px;height:37px;background:repeating-linear-gradient(90deg,#221b36 0 2px,transparent 2px 5px,#221b36 5px 9px,transparent 9px 12px,#221b36 12px 13px,transparent 13px 16px,#221b36 16px 18px,transparent 18px 19px,#221b36 19px 23px,transparent 23px 26px,#221b36 26px 27px,transparent 27px 31px)}
+#fine{position:absolute;top:516px;left:31px;right:31px;display:flex;justify-content:space-between;align-items:center;color:#645d71;font:500 14px "PingFang SC",sans-serif}
+#fine span{font:600 13px Menlo,monospace;letter-spacing:1.5px}
+@media (prefers-reduced-motion: no-preference){
+  .lightA,.lightB{animation:beams 4.8s ease-in-out infinite alternate;transform-origin:50% 10%}
+  .lightB{animation-delay:-4.8s}
+  @keyframes beams{from{opacity:.72;transform:skewX(-2deg)}to{opacity:1;transform:skewX(3deg)}}
+  .seat[aria-pressed=true],#chosen span:last-child{animation:pop .18s ease-out}
+  @keyframes pop{0%{transform:scale(.91)}60%{transform:scale(1.045)}100%{transform:scale(1)}}
+}
+</style>
+</head>
+<body>
+<main id="page">
+  <header>
+    <div class="brand"><svg width="47" height="36" viewBox="0 0 47 36" aria-hidden="true"><path fill="#ceff57" d="M1 13 46 1 23 35l-1-14L38 7 17 19zM4 22l11-2 2 5-9 2zm5 8 9-3 1 4-6 3z"/></svg><b>夜航</b><strong>NIGHTFLIGHT</strong></div>
+    <div class="demo"><svg width="18" height="18" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M2 4h16v4a2 2 0 0 0 0 4v4H2v-4a2 2 0 0 0 0-4z"/><path stroke-dasharray="2 2" d="M12 5v10"/></svg>演示票务 · 不会扣款</div>
+  </header>
+  <section class="event"><h1>月下声浪<span>MOON BEAT</span></h1><p>夜航音乐现场　/　夏夜特别场</p></section>
+  <section class="when"><div class="time">2027.08.24<em>周二</em>19:30</div><div class="place"><svg width="16" height="18" viewBox="0 0 16 18" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M8 16s6-6.3 6-9A6 6 0 0 0 2 7c0 2.7 6 9 6 9Z"/><circle cx="8" cy="7" r="2.2"/></svg>星港音乐厅 · 一层看台</div></section>
+  <section id="venue" aria-label="一层看台选座区">
+    <svg id="stage" viewBox="0 0 882 147" aria-label="舞台"><defs>
+<linearGradient id="night" x2="0" y2="1"><stop stop-color="#15092f"/><stop offset=".57" stop-color="#57268b"/><stop offset="1" stop-color="#181727"/></linearGradient>
+<radialGradient id="sunset"><stop stop-color="#ff8f7e"/><stop offset=".4" stop-color="#ef428e"/><stop offset="1" stop-color="#ad1cff" stop-opacity="0"/></radialGradient>
+<linearGradient id="sunDisc" x2="0" y2="1"><stop stop-color="#fff8bd"/><stop offset=".5" stop-color="#ffad78"/><stop offset="1" stop-color="#f23a80"/></linearGradient>
+<linearGradient id="beam" x2="0" y2="1"><stop stop-color="#ffd8ff"/><stop offset=".29" stop-color="#ff99fb" stop-opacity=".55"/><stop offset="1" stop-color="#fa26bb" stop-opacity="0"/></linearGradient>
+<linearGradient id="blueBeam" x2="0" y2="1"><stop stop-color="#e0ffff"/><stop offset=".35" stop-color="#72deff" stop-opacity=".56"/><stop offset="1" stop-color="#65baff" stop-opacity="0"/></linearGradient>
+<linearGradient id="edge"><stop stop-color="#2c2b51"/><stop offset=".24" stop-color="#c74bfa"/><stop offset=".5" stop-color="#ffe1ed"/><stop offset=".76" stop-color="#c74bfa"/><stop offset="1" stop-color="#2c2b51"/></linearGradient>
+<linearGradient id="fade" x2="0" y2="1"><stop stop-color="#191329" stop-opacity="0"/><stop offset="1" stop-color="#191729"/></linearGradient>
+<filter id="blur" x="-100%" y="-100%" width="300%" height="300%"><feGaussianBlur stdDeviation="4"/></filter>
+<clipPath id="sunclip"><circle cx="441" cy="69" r="54"/></clipPath>
+<g id="lamps"><rect x="-14" y="-5" width="28" height="12" rx="6" fill="#e7a1ff" opacity=".9" filter="url(#blur)"/><ellipse rx="9" ry="3.4" fill="#ffe3f9"/></g>
+<g id="speaker"><path d="M0 0h22l6 6v43l-6 6H0Z" stroke="#aa6ef5" stroke-width=".8" fill="#150c2d"/><path d="M22 0v55" stroke="#534070"/><g fill="#261646" stroke="#533b67"><circle cx="11" cy="13" r="8"/><circle cx="11" cy="39" r="9"/></g><path d="M1 25h21" stroke="#503968"/><g fill="#0b071b"><circle cx="11" cy="13" r="4"/><circle cx="11" cy="39" r="5"/></g></g>
+<g id="side"><path d="M0 53 40 35 80 62 112 55 150 72 210 44 254 61 304 46 371 69 404 84 441 107H0Z" fill="#431963" opacity=".7"/><path d="M0 79 34 56 86 76 129 66 188 80 244 63 276 78 322 60 382 86 441 98v15H0Z" fill="#281448"/><path d="M0 91 60 74 120 96 160 83 215 91 258 88 290 75 335 91 387 76 441 104v12H0Z" fill="#180e35"/>
+<g class="lightA"><path d="M64 9 70 9 288 114 130 122Z" fill="url(#blueBeam)"/><path d="M165 12 172 12 359 119 252 123Z" fill="url(#beam)"/><path d="M228 15 235 15 242 114 50 114Z" fill="url(#beam)"/><path d="M327 17 332 17 418 106 331 123Z" fill="url(#beam)"/></g>
+<g class="lightB"><path d="M116 10 121 10 95 103 -20 123Z" fill="url(#beam)"/><path d="M282 16 286 16 294 109 180 116Z" fill="url(#blueBeam)"/><path d="M371 16 375 16 346 108 245 114Z" fill="url(#blueBeam)"/></g>
+<path d="M0 5Q205 16 387 14" stroke="#6f447d" fill="none"/><g fill="#ffcbd8"><circle cx="42" cy="7" r="1.4"/><circle cx="92" cy="9" r="1.4"/><circle cx="144" cy="11" r="1.4"/><circle cx="202" cy="13" r="1.4"/><circle cx="253" cy="14" r="1.4"/><circle cx="310" cy="15" r="1.4"/><circle cx="354" cy="15" r="1.4"/></g>
+<use href="#lamps" x="66" y="9"/><use href="#lamps" x="118" y="11"/><use href="#lamps" x="169" y="12"/><use href="#lamps" x="232" y="14"/><use href="#lamps" x="284" y="15"/><use href="#lamps" x="330" y="15"/><use href="#lamps" x="372" y="15"/>
+<use href="#speaker" x="105" y="47"/><use href="#speaker" transform="translate(78 67) scale(.8)"/><path d="M135 100H403" stroke="#ff80bc" stroke-width="1.6"/><path d="M132 103H400" stroke="#fb59b2" stroke-width="6" filter="url(#blur)"/>
+<g stroke="#f783dc" fill="#130d24" stroke-width="1"><path d="M226 93v9h66V93Z"/><path d="M300 93v9h13v-9Zm73 0v9h21v-9Z"/></g>
+</g>
+</defs>
+<rect width="882" height="147" fill="url(#night)"/>
+<ellipse cx="441" cy="77" rx="340" ry="132" fill="url(#sunset)"/>
+<g clip-path="url(#sunclip)"><path fill="url(#sunDisc)" d="M380 14H502V52H380ZM380 54H502V60H380ZM380 62H502V68H380ZM380 71H502V76H380ZM380 80H502V84H380ZM380 89H502V92H380ZM380 98H502V101H380Z"/></g>
+<use href="#side"/><use href="#side" transform="translate(882 0) scale(-1 1)"/>
+<g fill="#130d25" stroke-linecap="round">
+<g transform="translate(441 38)"><circle r="7" cy="7"/><path d="M-7 13Q-10 20-10 37L-18 64H-9L-1 43 7 64H15L9 32 7 14Z"/><path d="M4 16 13 4 8-19M-6 17-14 12-5 9" stroke="#130d25" stroke-width="5"/><path d="M9-20 6-26m2 5 2-6" stroke="#130d25" stroke-width="2"/><path d="M-17 62h9V9M-18 62h17" fill="none" stroke="#130d25" stroke-width="2"/></g>
+<g transform="translate(344 57)"><circle r="6" cy="6"/><path d="M-5 10Q-15 19-8 26L-14 45H-7L0 31 12 46H20L7 26 6 12Z"/><ellipse rx="12" ry="7" cx="-6" cy="27"/><path d="M4 17 10 22 18 16M-7 28 27 13" stroke="#130d25" stroke-width="5"/></g>
+<g transform="translate(532 67)"><circle r="5" cy="5"/><path d="M-5 9-12 27H10L6 10Z"/><circle cy="25" r="13" stroke="#563568"/><path d="M-19 14v21M19 13v22M-7 15-19 2M7 15 22 4" stroke="#130d25" stroke-width="2"/><ellipse rx="11" ry="2" cx="-19" cy="13"/><ellipse rx="9" ry="2" cx="19" cy="12"/></g>
+</g>
+<path d="M0 108 Q441 91 882 108V147H0Z" fill="#141023"/>
+<path d="M20 111Q441 92 862 111" fill="none" stroke="url(#edge)" stroke-width="3"/>
+<path d="M25 116Q441 97 857 116" fill="none" stroke="url(#edge)" stroke-width="8" opacity=".7" filter="url(#blur)"/>
+<rect y="107" width="882" height="40" fill="url(#fade)"/>
+<g font-family="'PingFang SC',Arial,sans-serif" text-anchor="middle"><text font-size="18" font-weight="700" fill="#f7e6ff" x="441" y="132" letter-spacing="4">舞台 STAGE</text></g></svg>
+    <div id="grid"></div>
+    <div id="legend"><span><i></i>可选</span><span><i class="on"></i>已选</span><span><i class="off"></i>已售</span><small>再次点击已选座位即可取消</small></div>
+  </section>
+  <aside id="ticket">
+    <svg id="cover" viewBox="0 0 396 154" aria-label="月下声浪入场券"><defs>
+<linearGradient id="album" x1="0" y1="0" x2="1" y2="0.5"><stop stop-color="#6333dc"/><stop offset=".58" stop-color="#b55bfb"/><stop offset="1" stop-color="#ff9ca5"/></linearGradient>
+<linearGradient id="groove" x1="0" y1="0" x2="0.8" y2="1"><stop stop-color="#170f2f"/><stop offset=".25" stop-color="#473658"/><stop offset=".33" stop-color="#19112e"/><stop offset=".57" stop-color="#0e0b1c"/><stop offset=".76" stop-color="#362a4b"/><stop offset=".92" stop-color="#181128"/></linearGradient>
+</defs>
+<rect width="396" height="154" fill="url(#album)"/>
+<g fill="none" stroke="#ffc0df" opacity=".48" stroke-width="1.1"><path d="M-10 21Q128 15 243 -16T405 23"/><path d="M-10 30Q128 27 243 -9T405 29"/><path d="M-10 39Q128 39 243 -2T405 35"/><path d="M-10 48Q128 51 243 5T405 41"/><path d="M-10 57Q128 63 243 12T405 47"/><path d="M-10 66Q128 75 243 19T405 53"/><path d="M-10 75Q128 87 243 26T405 59"/><path d="M-10 84Q128 99 243 33T405 65"/><path d="M-10 93Q128 111 243 40T405 71"/><path d="M-10 102Q128 123 243 47T405 77"/><path d="M-10 111Q128 135 243 54T405 83"/><path d="M-10 120Q128 147 243 61T405 89"/><path d="M-10 129Q128 159 243 68T405 95"/><path d="M-10 138Q128 171 243 75T405 101"/><path d="M-10 147Q128 183 243 82T405 107"/><path d="M-10 156Q128 195 243 89T405 113"/><path d="M-10 165Q128 207 243 96T405 119"/><path d="M-10 174Q128 219 243 103T405 125"/></g>
+<g transform="translate(337 80)"><circle r="120" fill="url(#groove)"/><circle r="48" fill="none" stroke="#b2a8da" stroke-width=".6" opacity=".35"/><circle r="50.8" fill="none" stroke="#b2a8da" stroke-width=".6" opacity=".35"/><circle r="53.6" fill="none" stroke="#b2a8da" stroke-width=".6" opacity=".35"/><circle r="56.4" fill="none" stroke="#b2a8da" stroke-width=".6" opacity=".35"/><circle r="59.2" fill="none" stroke="#b2a8da" stroke-width=".6" opacity=".35"/><circle r="62" fill="none" stroke="#b2a8da" stroke-width=".6" opacity=".35"/><circle r="64.8" fill="none" stroke="#b2a8da" stroke-width=".6" opacity=".35"/><circle r="67.6" fill="none" stroke="#b2a8da" stroke-width=".6" opacity=".35"/><circle r="70.4" fill="none" stroke="#b2a8da" stroke-width=".6" opacity=".35"/><circle r="73.2" fill="none" stroke="#b2a8da" stroke-width=".6" opacity=".35"/><circle r="76" fill="none" stroke="#b2a8da" stroke-width=".6" opacity=".35"/><circle r="78.8" fill="none" stroke="#b2a8da" stroke-width=".6" opacity=".35"/><circle r="81.6" fill="none" stroke="#b2a8da" stroke-width=".6" opacity=".35"/><circle r="84.4" fill="none" stroke="#b2a8da" stroke-width=".6" opacity=".35"/><circle r="87.19999999999999" fill="none" stroke="#b2a8da" stroke-width=".6" opacity=".35"/><circle r="90" fill="none" stroke="#b2a8da" stroke-width=".6" opacity=".35"/><circle r="92.8" fill="none" stroke="#b2a8da" stroke-width=".6" opacity=".35"/><circle r="95.6" fill="none" stroke="#b2a8da" stroke-width=".6" opacity=".35"/><circle r="98.4" fill="none" stroke="#b2a8da" stroke-width=".6" opacity=".35"/><circle r="101.19999999999999" fill="none" stroke="#b2a8da" stroke-width=".6" opacity=".35"/><circle r="104" fill="none" stroke="#b2a8da" stroke-width=".6" opacity=".35"/><circle r="106.8" fill="none" stroke="#b2a8da" stroke-width=".6" opacity=".35"/><circle r="109.6" fill="none" stroke="#b2a8da" stroke-width=".6" opacity=".35"/><circle r="112.39999999999999" fill="none" stroke="#b2a8da" stroke-width=".6" opacity=".35"/><circle r="115.19999999999999" fill="none" stroke="#b2a8da" stroke-width=".6" opacity=".35"/><circle r="43" fill="#cbff4f"/><circle r="36" stroke="#282040" fill="none"/><circle r="4" fill="#161027"/><g text-anchor="middle" fill="#180e27" font-family="Arial,sans-serif" font-weight="900"><text y="-13" font-size="10">夜 航</text><text y="22" font-size="8">SIDE A</text></g></g>
+<g transform="translate(22 18) skewX(-10)" font-family="'Arial Black',Impact,Arial,sans-serif" font-size="53" font-weight="900" letter-spacing="-2.5" fill="#fff8ed"><text x="11" y="54">MOON</text><text x="18" y="103">BEAT</text></g>
+<path d="M194 20 196 34 212 39 196 42 191 57 189 43 173 39 188 35Z" fill="#ceff57"/>
+<g transform="rotate(-12 225 106)"><rect x="177" y="97" width="100" height="29" rx="5" fill="#ceff57"/><text x="227" y="117.2" text-anchor="middle" font-family="'PingFang SC',Arial,sans-serif" font-size="15" font-weight="900" fill="#251344">现场限定</text></g></svg>
+    <div id="stub">
+      <div class="stubhead"><b>已选 <span id="count">0</span> 席</b><button id="clear" disabled><svg width="17" height="17" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M2 8a8 8 0 1 1 2 8 M2 3v5h5"/></svg>清空已选</button></div>
+      <div id="chosen" aria-live="polite"></div>
+      <div id="total"><small>票价 ¥380 / 席</small><strong><small>¥</small><span id="amount">0</span></strong></div>
+    </div>
+    <div id="rip"></div><div id="barcode"></div><div id="fine"><span>NF · 270824 · DEMO</span>演示票 · 不可入场</div>
+  </aside>
+</main>
+<script>
+const page = document.getElementById('page')
+function fit() {
+  const scale = Math.min(innerWidth/1440, innerHeight/900)
+  page.style.transform='translate('+((innerWidth-1440*scale)/2)+'px,'+((innerHeight-900*scale)/2)+'px) scale('+scale+')'
+}
+fit()
+addEventListener('resize',fit)
+const available=new Set('A4 A5 A8 B2 B6 B9 C1 C4 C5 C6 D2 D7 E3 E8'.split(' '))
+const selected = new Set()
+const clearButton=document.getElementById('clear')
+const grid=document.getElementById('grid')
+const chosen=document.getElementById('chosen')
+window.recording=[]
+function paint(key) {
+  const seats=[...selected].sort()
+  for (const label of available) document.getElementById(label).setAttribute('aria-pressed', String(selected.has(label)))
+  document.getElementById('count').textContent=seats.length
+  document.getElementById('amount').textContent=(380*seats.length).toLocaleString('en-US')
+  clearButton.disabled=!seats.length
+  chosen.classList.toggle('large',seats.length>8)
+  chosen.replaceChildren(...seats.map(label=>{const item=document.createElement('span');item.textContent=label;return item}))
+  window.recording.push({key,ms:performance.now(),seats})
+}
+for (const letter of 'ABCDE') {
+  const row=document.createElement('div')
+  row.className='row'
+  const marker=document.createElement('span')
+  marker.className='rowhead'
+  marker.textContent=letter
+  row.append(marker)
+  for(let n=1;n<=9;n++){
+    const key=letter+n
+    const button=document.createElement('button')
+    button.className='seat'
+    button.id=button.dataset.seat=key
+    button.disabled=!available.has(key)
+    button.textContent=key
+    button.append(document.createElement('span'))
+    button.addEventListener('click',()=>{
+      if(selected.has(key))selected.delete(key)
+      else selected.add(key)
+      paint(key)
+    })
+    row.append(button)
+  }
+  row.append(marker.cloneNode(true))
+  grid.append(row)
+}
+clearButton.addEventListener('click',()=>{selected.clear();paint('clear')})
+paint('start')
+</script>
+</body>
+</html>

@@ -1,0 +1,21 @@
+skydive-win
+===========
+
+This repository is a modified version of Open Skydive:
+
+  https://github.com/Valen-Team/open-skydive
+
+Open Skydive is licensed under the Apache License, Version 2.0 (see LICENSE).
+Copyright and attribution for the original work remain with the Open Skydive
+authors and contributors.
+
+Modifications in skydive-win are released under the same Apache License 2.0:
+
+- Full-auto desktop mode (autoApprove) and simplified two-mode settings.
+- Doubao Seed-Realtime screen-stream planner, short trigger audio, early text
+  parsing, click2 actions, frame size/backpressure limits and idle keep-alive.
+- Chess/game automation hints and Windows realtime latency/robustness fixes.
+- Additional tests and documentation under docs/.
+
+No API keys or credentials are included in this repository. Configure your own
+keys through the local, git-ignored .env file (see .env.example).

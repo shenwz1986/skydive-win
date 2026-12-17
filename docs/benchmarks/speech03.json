@@ -1,0 +1,175 @@
+{
+  "sampleRate": 16000,
+  "frameMs": 50,
+  "appendedSilenceMs": 2000,
+  "initialization": [
+    {
+      "speed": "normal",
+      "initMs": 4168,
+      "silenceMs": 550
+    },
+    {
+      "speed": "fast",
+      "initMs": 3309,
+      "silenceMs": 320
+    }
+  ],
+  "files": [
+    {
+      "file": "voice.wav",
+      "sourceSamples": 109440,
+      "normal": {
+        "finals": [
+          {
+            "text": "Change the color to sunset",
+            "pcmSamples": 61600,
+            "pcmMs": 3850
+          }
+        ],
+        "pending": ""
+      },
+      "fast": {
+        "finals": [
+          {
+            "text": "Change the color to sunset",
+            "pcmSamples": 56800,
+            "pcmMs": 3550
+          }
+        ],
+        "pending": ""
+      },
+      "matched": true,
+      "firstEndpointSavedPcmMs": 300
+    },
+    {
+      "file": "rms-Click_morning_slot.wav",
+      "sourceSamples": 78720,
+      "normal": {
+        "finals": [
+          {
+            "text": "Click morning slot",
+            "pcmSamples": 51200,
+            "pcmMs": 3200
+          }
+        ],
+        "pending": ""
+      },
+      "fast": {
+        "finals": [
+          {
+            "text": "Click morning slot",
+            "pcmSamples": 46400,
+            "pcmMs": 2900
+          }
+        ],
+        "pending": ""
+      },
+      "matched": true,
+      "firstEndpointSavedPcmMs": 300
+    },
+    {
+      "file": "kal-Click_morning_slot.wav",
+      "sourceSamples": 78280,
+      "normal": {
+        "finals": [
+          {
+            "text": "Collect more names out",
+            "pcmSamples": 44000,
+            "pcmMs": 2750
+          }
+        ],
+        "pending": ""
+      },
+      "fast": {
+        "finals": [
+          {
+            "text": "Collect more names out",
+            "pcmSamples": 40800,
+            "pcmMs": 2550
+          }
+        ],
+        "pending": ""
+      },
+      "matched": true,
+      "firstEndpointSavedPcmMs": 200
+    },
+    {
+      "file": "awb-Click_morning_slot.wav",
+      "sourceSamples": 80240,
+      "normal": {
+        "finals": [
+          {
+            "text": "Click warning slot",
+            "pcmSamples": 48800,
+            "pcmMs": 3050
+          }
+        ],
+        "pending": ""
+      },
+      "fast": {
+        "finals": [
+          {
+            "text": "Click warning slot",
+            "pcmSamples": 46400,
+            "pcmMs": 2900
+          }
+        ],
+        "pending": ""
+      },
+      "matched": true,
+      "firstEndpointSavedPcmMs": 150
+    },
+    {
+      "file": "kal16-Click_morning_slot.wav",
+      "sourceSamples": 78281,
+      "normal": {
+        "finals": [
+          {
+            "text": "Collect more names lab",
+            "pcmSamples": 51200,
+            "pcmMs": 3200
+          }
+        ],
+        "pending": ""
+      },
+      "fast": {
+        "finals": [
+          {
+            "text": "Collect more names lab",
+            "pcmSamples": 46400,
+            "pcmMs": 2900
+          }
+        ],
+        "pending": ""
+      },
+      "matched": true,
+      "firstEndpointSavedPcmMs": 300
+    },
+    {
+      "file": "slt-Click_morning_slot.wav",
+      "sourceSamples": 78000,
+      "normal": {
+        "finals": [
+          {
+            "text": "Click marinx slot",
+            "pcmSamples": 48800,
+            "pcmMs": 3050
+          }
+        ],
+        "pending": ""
+      },
+      "fast": {
+        "finals": [
+          {
+            "text": "Click marinx slot",
+            "pcmSamples": 46400,
+            "pcmMs": 2900
+          }
+        ],
+        "pending": ""
+      },
+      "matched": true,
+      "firstEndpointSavedPcmMs": 150
+    }
+  ]
+}

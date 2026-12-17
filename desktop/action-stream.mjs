@@ -1,0 +1,360 @@
+import { modelAction, visibleOnly } from '../src/actions.mjs'
+
+function invalid() {
+  throw Error('模型流式响应无效')
+}
+
+// Scan the canonical {"actions":[...]} envelope once. Only a closed object
+// is a preview candidate. parseResult still validates the entire final plan.
+function candidates(signal, notify, controls) {
+  let text = '',
+    start = 0,
+    end = 0,
+    depth = 0,
+    count = 0
+  let quoted = false,
+    escaped = false,
+    finished = false
+  const inputs = new Set()
+  return {
+    append(delta) {
+      const previous = text.length
+      if (previous + delta.length > 65536) invalid()
+      text += delta
+      for (let i = previous; i < text.length; i++) {
+        const c = text[i]
+        if (quoted) {
+          if (escaped) escaped = false
+          else if (c === '\\') escaped = true
+          else if (c === '"') quoted = false
+          continue
+        }
+        if (c === '"') quoted = true
+        if (c === '{') {
+          depth++
+          if (depth !== 2) continue
+          const before = count ? /^\s*,\s*$/ : /^\s*\{\s*"actions"\s*:\s*\[\s*$/
+          if (finished || count >= 8 || !before.test(text.slice(end, i))) invalid()
+          start = i
+        }
+        if (c !== '}') continue
+        depth--
+        if (depth !== 1) continue
+        end = i + 1
+        const candidate = modelAction(JSON.parse(text.slice(start, end)), controls)
+        if (!visibleOnly.has(candidate.name)) {
+          // Without transport sequence numbers a repeated input is ambiguous.
+          // Never merge arbitrary equal text deltas (e.g. digits in a label).
+          const { review, expectedEffect, ...input } = candidate
+          const key = JSON.stringify(input)
+          if (inputs.has(key)) invalid()
+          inputs.add(key)
+        }
+        finished = candidate.name === 'done'
+        signal.throwIfAborted()
+        notify(candidate, count++)
+        signal.throwIfAborted()
+      }
+    },
+    complete() {
+      if (!count || !/^\s*\]\s*\}\s*$/.test(text.slice(end))) invalid()
+      return text
+    },
+  }
+}
+
+// A numbered control is a single flat object, never free-form coordinates.
+// Let the owning adapter decode the closed object and check the final text
+// again before the actuator can run. Extra objects or trailing data fail.
+function singleTag(signal, notify, resolveTag) {
+  let text = '',
+    emitted = false
+  return {
+    append(delta) {
+      text += delta
+      if (text.length > 128) invalid()
+      if (!emitted && text.includes('}')) {
+        const candidate = resolveTag(text)
+        signal.throwIfAborted()
+        notify(candidate, 0)
+        emitted = true
+      } else if (emitted && delta.trim()) invalid()
+    },
+    complete() {
+      if (!emitted) invalid()
+      return text
+    },
+  }
+}
+
+// The first closed action starts read-only review. Only a valid provider
+// terminator can resolve the plan, including a single click with no suffix.
+function responses(plan) {
+  let sequence,
+    responseId,
+    itemId,
+    textDone = false
+  return (event) => {
+    const { type, response, sequence_number: n, item_id: item } = event
+    if (
+      typeof type !== 'string' ||
+      event.error ||
+      response?.error ||
+      type === 'error' ||
+      /refusal|failed|incomplete|function_call/.test(type)
+    )
+      invalid()
+    if (n != null) {
+      if (!Number.isSafeInteger(n) || (sequence != null && n !== sequence + 1)) invalid()
+      sequence = n
+    }
+    if (response?.id != null) {
+      responseId ??= response.id
+      if (response.id !== responseId) invalid()
+    }
+    if (type === 'response.output_text.delta' || type === 'response.output_text.done') {
+      if (textDone) invalid()
+      if (item != null) {
+        itemId ??= item
+        if (itemId !== item) invalid()
+      }
+      if (type === 'response.output_text.done') {
+        if (event.text !== plan.complete()) invalid()
+        textDone = true
+      } else {
+        if (typeof event.delta !== 'string') invalid()
+        plan.append(event.delta)
+      }
+    }
+    if (type !== 'response.completed') return
+    const text = plan.complete()
+    if (response?.status != null && response.status !== 'completed') invalid()
+    const output = response?.output ?? [{ type: 'message', content: [{ type: 'output_text', text }] }]
+    const messages = output.filter((o) => o.type !== 'reasoning')
+    if (
+      messages.length !== 1 ||
+      messages[0].type !== 'message' ||
+      messages[0].content?.length !== 1 ||
+      messages[0].content[0].type !== 'output_text' ||
+      messages[0].content[0].text !== text
+    )
+      invalid()
+    return { status: 'completed', output, usage: response?.usage }
+  }
+}
+
+function anthropic(plan) {
+  let usage,
+    stop,
+    started = false
+  return (event) => {
+    const { type, delta } = event
+    if (event.error || type === 'error' || typeof type !== 'string') invalid()
+    if (type === 'ping') return
+    if (type === 'message_stop') {
+      if (!stop) invalid()
+      return { content: [{ type: 'text', text: plan.complete() }], stop_reason: stop, usage }
+    }
+    if (stop) invalid()
+    if (type === 'message_start') {
+      if (started) invalid()
+      started = true
+      usage = event.message?.usage
+    } else if (type === 'content_block_start') {
+      const block = event.content_block
+      if (!['thinking', 'redacted_thinking', 'text'].includes(block?.type)) invalid()
+      if (block.type === 'text' && block.text) {
+        if (typeof block.text !== 'string') invalid()
+        plan.append(block.text)
+      }
+    } else if (type === 'content_block_delta') {
+      if (['thinking_delta', 'signature_delta'].includes(delta?.type)) return
+      if (delta?.type !== 'text_delta' || typeof delta.text !== 'string') invalid()
+      plan.append(delta.text)
+    } else if (type === 'message_delta') {
+      stop = delta?.stop_reason
+      if (stop != null && !['end_turn', 'stop_sequence'].includes(stop)) invalid()
+      usage = { ...usage, ...event.usage }
+    } else if (type !== 'content_block_stop') invalid()
+  }
+}
+
+function completion(signal, notify, { protocol, resolveTag, controls }) {
+  const plan = resolveTag ? singleTag(signal, notify, resolveTag) : candidates(signal, notify, controls)
+  const handle =
+    protocol === 'responses' ? responses(plan) : protocol === 'anthropic' ? anthropic(plan) : null
+  const delivered = new Map()
+  let previous, streamId, finish, usage
+  return (payload, id) => {
+    signal.throwIfAborted()
+    if (id) {
+      // SSE event IDs, when supplied, identify chunks. The completion ID in
+      // the JSON body identifies the whole request and normally repeats.
+      if (delivered.has(id)) {
+        if (delivered.get(id) !== payload) invalid()
+        return
+      }
+      if (/^\d+$/.test(id)) {
+        const n = Number(id)
+        if (!Number.isSafeInteger(n) || (previous != null && n !== previous + 1)) invalid()
+        previous = n
+      }
+      delivered.set(id, payload)
+    }
+    if (handle) return handle(JSON.parse(payload))
+    if (payload === '[DONE]') {
+      if (finish !== 'stop') invalid()
+      return { choices: [{ finish_reason: finish, message: { content: plan.complete() } }], usage }
+    }
+    const event = JSON.parse(payload)
+    if (event.error || !Array.isArray(event.choices)) invalid()
+    if (event.id != null) {
+      streamId ??= event.id
+      if (event.id !== streamId) invalid()
+    }
+    if (event.usage) usage = event.usage
+    if (finish && !event.choices.length && event.usage) return
+    if (finish || event.choices.length !== 1) invalid()
+    const { delta, finish_reason, index = 0 } = event.choices[0]
+    if (index !== 0 || delta?.tool_calls || delta?.function_call || delta?.refusal) invalid()
+    finish = protocol === 'chat' && finish_reason === 'end_turn' ? 'stop' : finish_reason
+    if (finish != null && finish !== 'stop') invalid()
+    if (delta?.content != null) {
+      if (typeof delta.content !== 'string') invalid()
+      plan.append(delta.content)
+    }
+  }
+}
+
+// Each protocol has its own terminal event. A provider can also ignore
+// stream:true and return ordinary JSON. Bound both response formats.
+export async function readCompletion(response, signal, notify, options = {}) {
+  const sse = /^text\/event-stream\b/i.test(response?.headers?.get?.('content-type') ?? '')
+  const consume = sse && notify && completion(signal, notify, options)
+  if (!response?.body) invalid()
+  const decoder = new TextDecoder('utf-8', { fatal: true })
+  const reader = response.body.getReader()
+  const cancel = () => reader.cancel().catch(() => {})
+  signal.addEventListener('abort', cancel, { once: true })
+  try {
+    if (sse && !consume) invalid()
+    let bytes = 0,
+      pending = '',
+      id,
+      data = [],
+      trailingCR = false
+    for (;;) {
+      signal.throwIfAborted()
+      const { value, done } = await reader.read()
+      signal.throwIfAborted()
+      if (done) {
+        if (consume) invalid()
+        return JSON.parse(pending + decoder.decode())
+      }
+      bytes += value.byteLength
+      if (bytes > (sse ? 2 * 1024 * 1024 : 256 * 1024)) invalid()
+      let chunk = decoder.decode(value, { stream: true })
+      if (!consume || !chunk) {
+        pending += chunk
+        continue
+      }
+      // CR, LF and CRLF are all SSE line endings, even across chunks.
+      if (trailingCR && chunk.startsWith('\n')) chunk = chunk.slice(1)
+      trailingCR = chunk.endsWith('\r')
+      if (!/[\r\n]/.test(chunk)) {
+        pending += chunk
+        continue
+      }
+      const lines = (pending + chunk).split(/\r\n|\r|\n/)
+      pending = lines.pop()
+      for (const line of lines) {
+        if (!line) {
+          const result = data.length && consume(data.join('\n'), id)
+          if (result) return result
+          data = []
+          id = undefined
+        } else if (line.startsWith('data:')) data.push(line.slice(5).trimStart())
+        else if (line.startsWith('id:')) id = line.slice(3).trim()
+        else if (line.startsWith('event:') && line.slice(6).trim() === 'error') invalid()
+      }
+    }
+  } finally {
+    signal.removeEventListener('abort', cancel)
+    cancel()
+    reader.releaseLock()
+  }
+}
+
+// A rejected request has no generated plan. Never retry a partial response,
+// a generic provider failure or a network error (the outcome is unknown).
+export async function rejectsStream(response, signal) {
+  if (![400, 422].includes(response.status)) return false
+  try {
+    const { error } = await readCompletion(response, signal)
+    const reason = String(error?.message ?? '')
+    return (
+      (error?.param === 'stream' && error?.code === 'unsupported_parameter') ||
+      (/\bstream(?:ing)?\b/i.test(reason) && /unsupported|not supported|does not support/i.test(reason))
+    )
+  } catch {
+    signal.throwIfAborted()
+    return false
+  }
+}
+
+// A rejected stream may already have been consumed to decide whether to retry.
+// Cleanup must not delay or replace the original provider error.
+export async function discardErrorBody(response) {
+  if (response.bodyUsed) return
+  try {
+    await response.body?.cancel?.()
+  } catch {
+    // An abort or a closed connection may already have released the stream.
+  }
+}
+
+// All native vision providers share one opt-in, cancellation and retry policy.
+// A speculative lookup or independent reviewer never owns a session channel.
+export async function requestPlan(task, signal, send, { protocol, resolveTag, prepare, buffered } = {}) {
+  const streaming =
+    task.config.speed === 'fast' &&
+    typeof task.onStreamAction === 'function' &&
+    !task.reviewing &&
+    !buffered &&
+    (!!resolveTag || (!task.unit && !task.landmarks))
+  const notify = (candidate, index) => {
+    if (task.config.guide && !visibleOnly.has(candidate.name)) invalid()
+    prepare?.(candidate)
+    task.onStreamAction(candidate, index)
+  }
+  const request = async (stream) => {
+    signal.throwIfAborted()
+    let record = task.activity?.request?.()
+    const finish = (usage) => {
+      record?.(usage)
+      record = null
+    }
+    try {
+      const res = await send(stream ? { stream: true } : {})
+      if (stream && !res.ok && (await rejectsStream(res, signal))) {
+        finish()
+        return await request(false)
+      }
+      if (!res.ok) {
+        void discardErrorBody(res)
+        finish()
+        return { res }
+      }
+      const data = stream
+        ? await readCompletion(res, signal, notify, { protocol, resolveTag, controls: task.controls })
+        : await res.json()
+      signal.throwIfAborted()
+      finish(data?.usage)
+      return { res, data }
+    } catch (error) {
+      finish()
+      throw error
+    }
+  }
+  return request(streaming)
+}

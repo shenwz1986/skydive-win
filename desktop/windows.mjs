@@ -1,0 +1,218 @@
+import { createRequire } from 'node:module'
+import { delay, keys } from '../src/actions.mjs'
+
+const GUI_THREAD_INFO_SIZE = 72 // Win64 GUITHREADINFO
+
+export function readGuiFocus(guiThread, gui = Buffer.alloc(GUI_THREAD_INFO_SIZE)) {
+  gui.fill(0)
+  gui.writeUInt32LE(GUI_THREAD_INFO_SIZE, 0)
+  return guiThread(0, gui) ? gui.readBigUInt64LE(16) : null
+}
+
+// Bind only when opening desktop control on Windows. The practice canvas and
+// other operating systems never load user32 or look up any of these symbols.
+function user32() {
+  if (process.platform !== 'win32' || !['x64', 'arm64'].includes(process.arch))
+    throw Error('此系统暂不支持控制桌面')
+  const koffi = createRequire(import.meta.url)('koffi')
+  const lib = koffi.load('user32.dll')
+  const owner = lib.func('uint32_t GetWindowThreadProcessId(uintptr_t, _Out_ uint32_t *)')
+  const lastInput = lib.func('int GetLastInputInfo(void *)')
+  const guiThread = lib.func('int GetGUIThreadInfo(uint32_t, void *)')
+  const gui = Buffer.alloc(GUI_THREAD_INFO_SIZE)
+  const info = Buffer.alloc(8)
+  info.writeUInt32LE(info.length)
+  return {
+    current: lib.func('uintptr_t GetForegroundWindow()'),
+    activate: lib.func('int SetForegroundWindow(uintptr_t)'),
+    state: lib.func('int16_t GetAsyncKeyState(int)'),
+    cursor: lib.func('int SetCursorPos(int, int)'),
+    send: lib.func('uint32_t SendInput(uint32_t, const void *, int)'),
+    owner(hwnd) {
+      const pid = [0]
+      return owner(hwnd, pid) ? pid[0] : 0
+    },
+    focus() {
+      return readGuiFocus(guiThread, gui)
+    },
+    lastInput() {
+      if (!lastInput(info)) throw Error('无法监测本机输入，已停止控制')
+      return info.readUInt32LE(4)
+    },
+  }
+}
+
+const vk = {
+  primary: 0x11,
+  shift: 0x10,
+  backspace: 0x08,
+  tab: 0x09,
+  enter: 0x0d,
+  escape: 0x1b,
+  space: 0x20,
+  pageup: 0x21,
+  pagedown: 0x22,
+  end: 0x23,
+  home: 0x24,
+  left: 0x25,
+  up: 0x26,
+  right: 0x27,
+  down: 0x28,
+  delete: 0x2e,
+}
+const modifiers = [vk.shift, vk.primary, 0x12, 0x5b, 0x5c]
+const KEY_UP = 2,
+  UNICODE = 4,
+  EXTENDED_KEY = 1
+const LEFT_DOWN = 2,
+  LEFT_UP = 4,
+  RIGHT_DOWN = 8,
+  RIGHT_UP = 16,
+  WHEEL = 0x800
+const inputError = 'Windows 未接受输入，请检查窗口和权限'
+
+// Win64 INPUT is 40 bytes. The first DWORD identifies the event type and
+// the union begins at byte 8. Leave time and dwExtraInfo at the system defaults.
+const INPUT_SIZE = 40
+function keyboard(code, flags = 0, scan = 0) {
+  const packet = Buffer.alloc(INPUT_SIZE)
+  packet.writeUInt32LE(1)
+  packet.writeUInt16LE(code, 8)
+  packet.writeUInt16LE(scan, 10)
+  packet.writeUInt32LE(flags, 12)
+  return packet
+}
+
+function mouse(flags, delta = 0) {
+  const packet = Buffer.alloc(INPUT_SIZE)
+  packet.writeInt32LE(delta, 16)
+  packet.writeUInt32LE(flags, 20)
+  return packet
+}
+
+export function openWindows({ screen }, _display, api = user32()) {
+  let held = null
+  let closed = false
+  let previous
+  let last = api.lastInput()
+  const down = (code) => Boolean(api.state(code) & 0x8000)
+  const available = () => {
+    if (closed || modifiers.some(down) || down(vk.escape)) throw Error(inputError)
+  }
+  const windowId = (hwnd) => {
+    const pid = hwnd && api.owner(hwnd)
+    return pid && pid !== process.pid ? String(hwnd) + ':' + pid : null
+  }
+  const foreground = () => (closed ? null : windowId(api.current()))
+  const guardFocus = (target, child) => {
+    available()
+    // GetGUIThreadInfo returns hwndFocus === 0n on success for UWP/WinUI/Terminal
+    // and top-level windows without a child focus handle; null means the call failed.
+    if (!target || child == null || foreground() !== target || api.focus() !== child)
+      throw Error('无法确认目标窗口，已取消输入')
+  }
+
+  function send(packets, kind, heldAfter = held) {
+    const count = packets.length
+    const sent = api.send(count, Buffer.concat(packets), INPUT_SIZE)
+    if (sent !== count) {
+      // Only release keys whose down event reached the system. Never replay
+      // any part of a failed batch or retry with different privileges.
+      if (sent > 0 && sent < count) {
+        const releases =
+          kind === 'shortcut' ? packets.slice(-Math.min(sent, count - sent)) : sent % 2 ? [packets[sent]] : []
+        if (releases.length) api.send(releases.length, Buffer.concat(releases), INPUT_SIZE)
+      }
+      throw Error(inputError)
+    }
+    held = heldAfter
+    last = api.lastInput()
+  }
+
+  function button(which, pressed) {
+    const right = which === 'right'
+    if (pressed) {
+      available()
+      if (held || down(1) || down(2) || down(4)) throw Error('请先松开鼠标按键')
+      send([mouse(right ? RIGHT_DOWN : LEFT_DOWN)], 'mouse', which)
+    } else if (held === which) {
+      send([mouse(right ? RIGHT_UP : LEFT_UP)], 'mouse', null)
+    }
+  }
+
+  return {
+    foreground,
+    activate(target) {
+      const hwnd = BigInt(target.split(':')[0])
+      // A stale window handle can be reused by a different process.
+      if (closed || windowId(hwnd) !== target || (foreground() !== target && !api.activate(hwnd)))
+        throw Error('无法确认目标窗口，已取消输入')
+      // Control.restore also waits for an exact foreground match before typing.
+    },
+    sample() {
+      if (closed) throw Error(inputError)
+      const pos = screen.getCursorScreenPoint()
+      const esc = down(vk.escape)
+      const buttons = Number(down(1)) | (Number(down(2)) << 1) | (Number(down(4)) << 2)
+      // Only sample aggregate interaction time, Esc, and pointer buttons.
+      // No keyboard hooks, key histories or clipboard access.
+      const tick = api.lastInput()
+      const typing =
+        !!previous &&
+        tick !== last &&
+        !esc &&
+        !previous.esc &&
+        previous.x === pos.x &&
+        previous.y === pos.y &&
+        previous.buttons === buttons
+      previous = { ...pos, esc, buttons }
+      last = tick
+      return { ...previous, typing }
+    },
+    move(pos) {
+      available()
+      // The controller holds the mouse button through the full drag motion.
+      const { x, y } = screen.dipToScreenPoint(pos)
+      if (!api.cursor(x, y)) throw Error(inputError)
+      last = api.lastInput()
+    },
+    button,
+    wheel(dy) {
+      available()
+      const detents = -Math.sign(dy) * Math.max(1, Math.round(Math.abs(dy) / 90))
+      send([mouse(WHEEL, 120 * detents)])
+    },
+    key(name) {
+      if (!keys.has(name)) throw Error('不支持这个按键组合')
+      const codes = name.split('+').map((part) => vk[part] ?? part.toUpperCase().charCodeAt(0))
+      const event = (code, flags) => keyboard(code, flags | (code >= 0x21 && code <= 0x2e ? EXTENDED_KEY : 0))
+      const press = codes.map((code) => event(code, 0))
+      const release = codes.reverse().map((code) => event(code, KEY_UP))
+      guardFocus(foreground(), api.focus())
+      send([...press, ...release], 'shortcut')
+    },
+    async type(text, signal, assertFocus) {
+      const target = foreground()
+      const child = api.focus()
+      const chars = Array.from(text)
+      for (let i = 0; i < chars.length; i += 12) {
+        signal.throwIfAborted()
+        guardFocus(target, child)
+        assertFocus?.()
+        // Split on code points, then send UTF-16 units as paired VK_PACKET events.
+        const chunk = chars.slice(i, i + 12).join('')
+        const packets = []
+        for (let j = 0; j < chunk.length; j++) {
+          const unit = chunk.charCodeAt(j)
+          packets.push(keyboard(0, UNICODE, unit), keyboard(0, UNICODE | KEY_UP, unit))
+        }
+        send(packets, 'text')
+        if (i + 12 < chars.length) await delay(18, signal)
+      }
+    },
+    close() {
+      closed = true
+      if (held) button(held, false)
+    },
+  }
+}

@@ -1,0 +1,161 @@
+name: Installers
+
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - .github/workflows/installers.yml
+      - package*.json
+      - tools/build-installers.mjs
+      - tools/package-desktop.mjs
+      - tools/stage-app.mjs
+      - tools/windows.nsi
+      - tools/check-desktop.mjs
+      - tools/check-moon.mjs
+      - desktop/**
+      - src/**
+      - ui/**
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  linux:
+    name: Build Linux and Windows, install on Ubuntu
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci --ignore-scripts --include=optional --no-audit --no-fund
+      - name: Build the three installers and archives
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y nsis xauth xvfb
+          electron="$(node -p "require('./package.json').devDependencies.electron")"
+          for target in linux-x64 win32-x64; do
+            archive="electron-v${electron}-${target}.zip"
+            curl -fLSs --retry 3 "https://github.com/electron/electron/releases/download/v${electron}/${archive}" -o "$RUNNER_TEMP/$archive"
+          done
+          npm run package:installer -- linux-x64 "$RUNNER_TEMP/electron-v${electron}-linux-x64.zip"
+          npx --no-install install-electron
+          npm run package:linux
+          windows_modules="$(mktemp -d)"
+          cp package.json package-lock.json "$windows_modules/"
+          npm ci --prefix "$windows_modules" --ignore-scripts --include=optional --os=win32 --cpu=x64 --no-audit --no-fund
+          SKYDIVE_NATIVE_MODULES="$windows_modules/node_modules" npm run package:installer -- win32-x64 "$RUNNER_TEMP/electron-v${electron}-win32-x64.zip"
+      - name: Install the Debian package and launch both Linux distributions
+        run: |
+          (cd out && sha256sum -c -- *.sha256)
+          sudo apt-get install -y ./out/open-skydive_*_amd64.deb
+          test "$(stat -c '%U:%G %a' /opt/open-skydive/chrome-sandbox)" = 'root:root 4755'
+          SKYDIVE_TEST_SANDBOX=1 SKYDIVE_TEST_EXECUTABLE=/usr/bin/open-skydive xvfb-run -a npm run test:desktop
+          SKYDIVE_TEST_SANDBOX=1 SKYDIVE_TEST_EXECUTABLE=/usr/bin/open-skydive xvfb-run -a npm run test:moon
+          tar -xzf out/open-skydive-linux-x64.tar.gz -C "$RUNNER_TEMP"
+          portable="$RUNNER_TEMP/open-skydive-linux-x64"
+          test "$(stat -c '%a' "$portable/chrome-sandbox")" = 755
+          SKYDIVE_TEST_EXECUTABLE="$portable/open-skydive" xvfb-run -a npm run test:desktop
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: linux-installers
+          path: |
+            out/*.deb
+            out/*.deb.sha256
+            out/*.tar.gz
+            out/*.tar.gz.sha256
+          if-no-files-found: error
+          compression-level: 0
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: windows-installer
+          path: |
+            out/*.exe
+            out/*.exe.sha256
+          if-no-files-found: error
+          compression-level: 0
+
+  windows:
+    name: Install and launch on Windows
+    needs: linux
+    runs-on: windows-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci --ignore-scripts --no-audit --no-fund
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: windows-installer
+          path: out/installers
+      - name: Install as the current user, launch, and uninstall
+        shell: pwsh
+        run: |
+          $installer = Get-Item out/installers/Open-Skydive-*-windows-x64.exe
+          $hash = (Get-Content ($installer.FullName + '.sha256') -Raw).Split(' ')[0]
+          if ((Get-FileHash $installer.FullName -Algorithm SHA256).Hash -ne $hash) { throw 'Checksum mismatch' }
+          $result = Start-Process $installer.FullName -ArgumentList '/S' -Wait -PassThru
+          if ($result.ExitCode -ne 0) { throw "Installer exit code $($result.ExitCode)" }
+          $app = Join-Path $env:LOCALAPPDATA 'Programs/Open Skydive'
+          $env:SKYDIVE_TEST_EXECUTABLE = Join-Path $app 'Open Skydive.exe'
+          $env:SKYDIVE_TEST_SANDBOX = '1'
+          npm run test:desktop
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          npm run test:moon
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $result = Start-Process (Join-Path $app 'Uninstall.exe') -ArgumentList '/S' -Wait -PassThru
+          if ($result.ExitCode -ne 0 -or (Test-Path $env:SKYDIVE_TEST_EXECUTABLE)) { throw 'Uninstall failed' }
+
+  mac:
+    name: Build and launch on Apple silicon
+    runs-on: macos-15
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci --ignore-scripts --include=optional --no-audit --no-fund
+      - name: Build and launch the app from the disk image
+        run: |
+          test "$(uname -m)" = arm64
+          electron="$(node -p "require('./package.json').devDependencies.electron")"
+          archive="electron-v${electron}-darwin-arm64.zip"
+          curl -fLSs --retry 3 "https://github.com/electron/electron/releases/download/v${electron}/${archive}" -o "$RUNNER_TEMP/$archive"
+          npm run package:installer -- darwin-arm64 "$RUNNER_TEMP/$archive"
+          (cd out && shasum -a 256 -c -- *.sha256)
+          mount="$RUNNER_TEMP/skydive-mount"
+          mkdir "$mount"
+          hdiutil attach -readonly -nobrowse -mountpoint "$mount" out/*.dmg
+          trap 'hdiutil detach "$mount"' EXIT
+          ditto "$mount/Open Skydive.app" "$RUNNER_TEMP/Open Skydive.app"
+          codesign --verify --strict --deep "$RUNNER_TEMP/Open Skydive.app"
+          export SKYDIVE_TEST_EXECUTABLE="$RUNNER_TEMP/Open Skydive.app/Contents/MacOS/Electron"
+          export SKYDIVE_TEST_SANDBOX=1
+          npm run test:desktop
+          npm run test:moon
+          sudo installer -pkg out/*.pkg -target /
+          SKYDIVE_TEST_EXECUTABLE="/Applications/Open Skydive.app/Contents/MacOS/Electron" npm run test:desktop
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: mac-installers
+          path: |
+            out/*.dmg
+            out/*.dmg.sha256
+            out/*.pkg
+            out/*.pkg.sha256
+          if-no-files-found: error
+          compression-level: 0

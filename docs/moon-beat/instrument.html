@@ -1,0 +1,313 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>RIPPLE • 16</title>
+<style>
+*{box-sizing:border-box}html,body{margin:0;height:100%;overflow:hidden;background:#121315;color:#f6f4eb;font-family:Arial,'Liberation Sans',sans-serif;user-select:none}
+#stage{width:1440px;height:900px;position:absolute;left:50%;top:50%;transform-origin:center;transform:translate(-50%,-50%);background:radial-gradient(ellipse at 55% 0%,#393939 0,#1c1e22 47%,#0d0f12 90%);--spark:#ff692c;--hot:#faa876;--plate:#dedad0;--dark:#1b1b1f}
+#stage.rave{background:radial-gradient(ellipse at 50% 50%,#b61c5d 0,#670f40 46%,#300c37 82%);--plate:#ff588c;--spark:#ff408f;--hot:#ffde62}
+header{position:absolute;top:66px;left:76px;right:76px;display:flex;align-items:center;justify-content:space-between}
+.logo{display:flex;align-items:center;gap:18px;letter-spacing:-4px;font-size:49px;font-weight:900;line-height:1}
+.logo svg{width:79px;height:50px;fill:none;stroke:var(--spark);stroke-width:8;stroke-linecap:round}
+.logo strong{letter-spacing:-2px;font-weight:400;color:var(--spark)}
+.right{display:flex;gap:25px;font-weight:700;align-items:center;font-size:19px;letter-spacing:2px}
+.right b{font-size:42px;letter-spacing:-2px}
+.right section{display:flex;align-items:center;gap:10px}
+.right em{font-style:normal;color:var(--hot);font-size:17px}
+.right i{width:1px;height:40px;background:#ffffff4c}
+#machine{position:absolute;top:169px;left:58px;width:1324px;height:600px;border-radius:31px;background:linear-gradient(130deg,#ffffff27,#ffffff00 55%,#211a1a10),var(--plate);box-shadow:inset 1px 2px 2px #ffffffcb,inset -1px -3px 4px #0000002e,0 9px 0 -1px #696962,0 27px 40px #0007;padding:42px 53px 38px;color:var(--dark)}
+.rave #machine{box-shadow:inset 1px 2px 2px #ffffff91,inset -1px -3px 4px #00000030,0 9px 0 -1px #9c275b,0 0 60px #ff1a8477}
+.screw{position:absolute;width:13px;height:13px;border-radius:50%;background:linear-gradient(48deg,#797975,#dcd9d0 52%,#656562);box-shadow:inset 0 0 0 1px #0003,0 1px 2px #fff9;display:grid;place-items:center}
+.screw:before{content:"";width:9px;height:2px;background:#484842;transform:rotate(-39deg)}
+.screen{display:flex;position:relative;gap:24px;height:114px;border-radius:12px;padding:11px 22px;background:#101315;color:#eff0db;box-shadow:inset 0 0 0 4px #202424,inset 2px 4px 9px 2px #000,0 2px 1px #fff9;align-items:center}
+.screen:after{content:"";position:absolute;inset:3px;pointer-events:none;background:repeating-linear-gradient(transparent 0 2px,#0000001f 2px 3px);border-radius:10px}
+.screen small{display:block;font-size:14px;font-weight:bold;letter-spacing:3px;color:#c0c1b7;margin-bottom:2px;white-space:nowrap}
+#title{color:var(--spark);font-size:43px;font-weight:900;letter-spacing:-1.6px}
+.song{width:223px;flex:none;border-right:1px solid #ffffff2f}
+#scope{width:675px;height:88px;display:block}
+#counter{font:700 73px/.95 monospace;font-variant-numeric:tabular-nums;color:var(--hot);letter-spacing:-5px;white-space:nowrap}
+.pp{position:absolute;left:53px;top:166px;right:53px;display:flex}
+.tracks{width:126px;flex:none;padding-top:32px}
+.track{height:51px;display:flex;gap:10px;align-items:center;color:#515250;font-size:20px;font-weight:800;letter-spacing:-.1px}
+.track:before{display:block;content:"";width:12px;height:12px;background:#aaa9a2;border-radius:50%;box-shadow:inset 0 1px 3px #0006}
+.track.on{color:#101516}
+.track.on:before{box-shadow:0 0 0 2px #151412,0 1px 6px var(--ink);background:var(--ink)}
+#pads{flex:1;display:grid;grid-template-columns:repeat(4,1fr);gap:17px}
+.group{display:grid;grid-template-columns:repeat(4,1fr);gap:7px}
+.step{position:relative;display:grid;gap:8px;grid-template-rows:26px repeat(5,43px)}
+.step .num{font:bold 16px/24px monospace;letter-spacing:1px;color:#55534f;text-align:center}
+.step:not(:has(.num)){}.step.now .num{color:white;background:#18181b;border-radius:6px}
+.pad{position:relative;border-radius:8px;background:linear-gradient(#44454b,#303136);box-shadow:inset 0 1px 2px #ffffff48,0 2px 0 #121315,0 3px 3px #0004;border:1px solid #101012}
+.pad:before{content:"";position:absolute;inset:35% 39%;border-radius:50%;background:#27282d;box-shadow:0 1px 0 #ffffff16}
+.pad.lit{background:linear-gradient(#ffffff39,#00000007),var(--ink);box-shadow:inset 0 1px 3px #ffffffc9,0 2px 0 #111,0 3px 4px #0004}
+.pad.lit:before{background:#00000021}
+.pad.low{opacity:.79}
+.now .pad{background:#f6efe1;box-shadow:inset 0 0 0 3px #fff,0 3px 0 #111}
+.now .pad:before{background:#202021}
+.now .pad.lit{background:white;box-shadow:inset 0 0 0 5px var(--ink),0 0 22px var(--ink),0 2px 0 #111}
+.now .pad.lit:before{background:var(--ink)}
+.rave .now .pad{background:#edff4a}
+.rave .now .pad.lit{background:white}
+.rave .num{color:#592539}
+.buttons{position:absolute;left:53px;right:53px;top:480px;display:flex;gap:26px}
+button{cursor:pointer;position:relative;display:flex;gap:24px;align-items:center;justify-content:flex-start;padding:0 35px;color:#16171c;font:700 43px/1 Arial,'Liberation Sans',sans-serif;letter-spacing:-1.2px;border-radius:16px;height:85px;flex:1;border:1px solid #201e1c;background:linear-gradient(#ffffffc4,#ffffff05),#eeeae1;box-shadow:inset 0 2px 2px #fff,0 6px 0 -1px #aaa99f,0 7px 0 #26252b,0 11px 11px #27201949}
+button:hover{outline:3px solid #17161a;outline-offset:4px}
+button:active{transform:translateY(5px)}
+button svg{width:54px;height:54px;fill:none;stroke:currentColor;stroke-width:4;stroke-linejoin:round;stroke-linecap:round}
+button:after{position:absolute;right:37px;content:"";width:17px;height:17px;border-radius:50%;background:#b9b8b4;box-shadow:inset 0 1px 4px #0009,0 2px 0 #fff8}
+button[aria-pressed=true]{background:linear-gradient(#ffffff21,#ffffff00),var(--ink);box-shadow:inset 0 3px 1px #ffffff71,0 4px 0 #302428,0 7px 10px #0003;transform:translateY(3px)}
+button[aria-pressed=true]:after{background:#11121a;box-shadow:0 0 0 4px #ffffff60}
+#rave[aria-pressed=true]{background:#ebff56}
+</style>
+<div id="stage">
+<header>
+<div class="logo"><svg viewBox="0 0 84 54"><path d="M6 27V40 M20 13V42 M34 5V31 M48 17V49 M62 9V36 M76 15V25"/></svg><span>RIPPLE<strong>16</strong></span></div>
+<div class="right"><section><b>125</b><em>BPM</em></section><i></i><section><b>D</b><em>MIN</em></section></div>
+</header>
+<div id="machine">
+<b class="screw" style="top:22px;left:22px"></b><b class="screw" style="top:22px;right:22px"></b><b class="screw" style="bottom:20px;left:22px"></b><b class="screw" style="bottom:20px;right:22px"></b>
+<div class="screen"><div class="song"><small>001 / ON AIR</small><div id="title">LIFTOFF</div></div><canvas id="scope" width="1350" height="176"></canvas><div id="counter">01.01</div></div>
+<div class="pp"><div class="tracks"></div><div id="pads"></div></div>
+<div class="buttons">
+<button id="drums" aria-pressed="false" style="--ink:#ff692c"><svg viewBox="0 0 54 54"><path d="m9 4 18 15M46 5 34 15M7 23v20c0 8 40 8 40 0V23M11 30l7 16 9-14 9 14 7-16"/><ellipse cx="27" cy="23" rx="20" ry="7"/></svg>Drums</button>
+<button id="bass" aria-pressed="false" style="--ink:#70eebb"><svg viewBox="0 0 54 54"><path d="M3 27h5c8 0 7-16 13-16s6 32 13 32 6-16 13-16h4M8 45h38"/></svg>Bass</button>
+<button id="rave" aria-pressed="false" style="--ink:#ff73ba"><svg viewBox="0 0 54 54"><path d="M29 3 9 29h16l-2 22 22-28H29z" fill="currentColor"/></svg>Rave</button>
+</div></div></div>
+<script id="engine">
+function makeScore() {
+  // Original four-bar D minor loop. A sixteenth at 125 BPM is exactly 120 ms.
+  const rate = 32000, tick = 0.12, frame = 3840, length = 64 * frame
+  const pair = (n=length) => [new Float32Array(n), new Float32Array(n)]
+  const stems = [pair(),pair(),pair(),pair()]
+  const accents = [pair(16800),pair(16800),pair(38400)]
+  const pads = Array.from({length:5},()=>new Uint8Array(64))
+  const roots = [38,34,41,36]
+  const chords = [[62,65,69,72],[58,62,65,69],[60,65,69,72],[60,64,67,74]]
+  const hook = [
+    [[0,74,2],[3,77],[4,81,2],[6,79],[7,77],[10,72,2],[12,69],[14,72]],
+    [[0,74,2],[3,77],[4,81],[6,84,2],[9,81],[10,77,2],[13,76],[14,74]],
+    [[0,72,2],[3,69],[4,77,3],[7,81],[9,79],[10,77],[12,72,2],[15,69]],
+    [[0,67,2],[2,72],[4,76,2],[6,79],[7,76],[10,74,2],[12,72],[14,76],[15,77]]
+  ]
+  const tau=2*Math.PI, sin=Math.sin, exp=Math.exp
+  const hz=n=>440*2**((n-69)/12)
+  let seed=103
+  const noise=()=>((seed = Math.imul(1664525,seed) + 1013904223 | 0) / 2147483648)
+  const fade=(t,d,attack=0.003,release=0.04)=>Math.max(0,Math.min(1,t/attack,(d-t)/release))
+  function add(out,step,d,voice,pan=0,offset=0) {
+    const n=Math.floor(d*rate), l=1-Math.max(0,pan), r=1+Math.min(0,pan)
+    let pos=Math.round(frame*step+offset*rate)%out[0].length
+    for(let i=0;i<n;i++){
+      const a=voice(i/rate,d)
+      out[0][pos]+=a*l; out[1][pos]+=a*r
+      if (++pos===out[0].length)pos=0
+    }
+  }
+  function note(step,n,units=1){
+    pads[0][step]=2
+    const w=tau*hz(n)
+    const length=units*tick+.28
+    const pan=.12*sin(step*2)
+    // A woody attack, two detuned partials, then a dotted-eighth stereo echo.
+    add(stems[0],step,length,(t,d)=>{
+      const p=w*t, punch=exp(-t*24)
+      const wave=.55*sin(p+.8*punch*sin(p*2))+.21*sin(p*1.004)+.17*sin(p*2.001)+.13*sin(.5*p)
+      return .32*(wave+.21*punch*sin(3.01*p))*fade(t,d)*exp(-t*(units>1?6:8))
+    },pan)
+    for(const e of [1,2])add(stems[0],step+3*e,.35,(t,d)=>.22*(e===1?.27:.10)*sin(t*w)*exp(-t*8)*fade(t,d,.005),e===1?.55:-.6)
+  }
+  function kick(out,step,gain=1){
+    add(out,step,.34,(t,d)=>{
+      const p=tau*(49*t+3.9*(1-exp(-t*48))+.5*(1-exp(-t*380)))
+      return gain*(.48*Math.tanh(1.8*sin(p))*exp(-9*t)+.12*noise()*exp(-220*t))*fade(t,d,.0006,.08)
+    })
+  }
+  function clap(out,step,gain=1){
+    let l=0,m=0
+    add(out,step,.26,(t,d)=>{
+      const v=noise();l+=.58*(v-l);m+=.17*(v-m)
+      const env=t<.032?.85*exp(-100*(t%.0107)):exp(-19*(t-.032))
+      return gain*((l-m)*.62*env+.095*sin(t*tau*192)*exp(-28*t))*fade(t,d,.001,.04)
+    },-.09)
+  }
+  function hat(out,step,amt,open=false,offset=0,pan=.15){
+    let last=0
+    add(out,step,open?.24:.082,(t,d)=>{
+      const v=noise(), hp=v-last;last=v
+      return amt*(.64*hp+.18*sin(t*37600)*sin(t*29000))*exp(-t*(open?18:60))*fade(t,d,.0004,.02)
+    },pan,offset)
+  }
+  function bass(out,step,n,duration,volume=1){
+    const w=tau*hz(n)
+    add(out,step,duration,(t,d)=>{
+      const p=t*w+.24*(1-exp(-50*t))
+      const bright=exp(-15*t)
+      const v=sin(p)+.44*sin(2*p)+(.14+.34*bright)*sin(3*p)+.15*bright*sin(5*p)
+      return .305*volume*Math.tanh(1.4*v)*fade(t,d,.004,.046)*exp(-2.0*t)
+    })
+  }
+  const saw=p=>2*(p%1)-1
+  for (let b=0;b<4;b++){
+    const start=16*b, chord=chords[b]
+    for(const [s,n,d] of hook[b])note(start+s,n,d)
+    for(let n=0;n<4;n++){
+      const w=tau*hz(chord[n]-12)
+      add(stems[0],start,2.36,(t,d)=>{
+        const swell=.36+.64*Math.min(1,(t%.48)*5)
+        return .044*swell*(sin(w*t)+.4*sin(w*t*2.002)+.4*sin(w*t*.994))*fade(t,d,.074,.47)
+      },(n-1.5)*.32)
+    }
+    for(const s of [0,4,8,12]){
+      kick(stems[1],start+s)
+      pads[1][start+s]=2
+      if(s===4||s===12){clap(stems[1],start+s);pads[2][start+s]=2}
+      hat(stems[1],start+s+2,.140,true)
+      pads[2][start+s+2]=1
+      hat(stems[1],start+s+3,.065,false,.013,-.29)
+      hat(stems[3],start+s+1,.104,false,.007,-.30)
+      hat(stems[3],start+s+3.5,.067,false,.004,.48)
+    }
+    if(b%2===1) {
+      kick(stems[1],start+15,.52);pads[1][start+15]=1
+      clap(stems[1],start+14,.44)
+    }
+    for(const [s,p,d] of [[0,0,.17],[2,0,.218],[5,12,.093],[6,0,.215],[9,0,.09],[10,7,.178],[12,0,.146],[14,12,.132],[15,7,.104]]) {
+      bass(stems[2],start+s,roots[b]+p,d,s%4===0?.47:1)
+      pads[3][start+s]=2
+    }
+    for(const s of [0,2,3,6,7,8,10,11,13,14,15]){
+      const full=[0,2,6,8,10,14].includes(s)
+      pads[4][start+s]=full?2:1
+      const d=full?.204:.082
+      for(let i=0;i<3;i++){
+        const f=hz(chord[i]), g=full?.085:.044
+        for (const side of [-1,1]){
+          let previous=0
+          add(stems[3],start+s,d,(t,d)=>{
+            const p=f*t
+            const raw=saw(p*(1+side*.007))+.78*saw(p*(1-side*.002))+.38*saw(p*2)
+            previous+=(.2+.44*exp(-24*t))*(raw-previous)
+            return g*previous*fade(t,d,.006,.046)*(.6+.4*Math.min(1,(s*tick+t)%.48*8))
+          },side*.58)
+        }
+      }
+      const arp=tau*hz(chord[(s+b)%4]+12)
+      add(stems[3],start+s,.154,(t,d)=>.084*sin(arp*t+.5*sin(arp*t*2))*exp(-t*13)*fade(t,d),.36*sin(s))
+    }
+  }
+  // Transients acknowledge each pad at the instant it is pressed.
+  clap(accents[0],0,.96)
+  hat(accents[0],0,.174,true)
+  bass(accents[1],0,38,.22,.88)
+  for(const side of [-1,1]){
+    let lp=0
+    add(accents[2],0,1.19,(t,d)=>{
+      const v=noise();lp+=.32*(v-lp)
+      return ((v-lp)*.24+.105*sin(tau*(155*t+308*t*t)))*exp(-t*3.6)*fade(t,d,.002,.18)
+    },side*.83)
+  }
+  return {rate,length,tick,pads,stems,accents}
+}
+</script>
+<script>
+const $=s=>document.querySelector(s)
+const stage=$('#stage')
+function scale(){stage.style.transform='translate(-50%,-50%) scale('+Math.min(innerWidth/1440,innerHeight/900)+')'}
+scale();addEventListener('resize',scale)
+const score=makeScore(),{rate,length,stems,accents,pads,tick}=score
+const active=[true,false,false,false], tracks=[0,1,1,2,3]
+let cols=[],labels=[]
+const colors=['#ffcc4c','#ff652a','#ff9155','#5de9ad','#f659bc']
+for (const [i,s] of ['LEAD','KICK','HATS','SUB','SAW'].entries()){
+ const d=document.createElement('div'); d.className='track'; d.style.setProperty('--ink',colors[i]); d.textContent=s
+ $('.tracks').append(d);labels.push(d)
+}
+let group
+for(let i=0;i<16;i++){
+ if(!(i%4)){group=document.createElement('div');group.className='group';$('#pads').append(group)}
+ const col=document.createElement('div')
+ col.className='step'
+ col.innerHTML='<div class="num">'+String(i+1).padStart(2,'0')+'</div>'+colors.map(c=>'<div class="pad" style="--ink:'+c+'"></div>').join('')
+ group.append(col);cols.push(col)
+}
+const context=new AudioContext({sampleRate:rate})
+function makeBuf(pair){
+ const buf=context.createBuffer(2,pair[0].length,rate)
+ pair.forEach((channel,i)=>buf.copyToChannel(channel,i))
+ return buf
+}
+const master=context.createGain();master.gain.value=.84;master.connect(context.destination)
+const sources=stems.map((pcm,i)=>{
+ const node=context.createBufferSource(),gain=context.createGain()
+ node.buffer=makeBuf(pcm);node.loop=true
+ node.connect(gain);gain.connect(master);gain.gain.value=+active[i]
+ return {node,gain}
+})
+const hits=accents.map(makeBuf)
+const start=performance.now()
+window.recording=[{key:'start',ms:start}]
+window.scoreNow=()=>performance.now()
+function play(){
+ if(sources.started||context.state!=='running')return
+ sources.started=true
+ const now=context.currentTime
+ sources.forEach(({node})=>node.start(now,((performance.now()-start)/1000)%(length/rate)))
+}
+context.resume().then(play).catch(()=>{})
+let last=-1
+for(const [i,key] of ['drums','bass','rave'].entries()){
+ const btn=$('#'+key)
+ btn.onclick=()=>{
+  const ms=performance.now(),on=active[i+1]=!active[i+1]
+  window.recording.push({key,ms,on})
+  if(context.state!=='running')context.resume().then(play).catch(()=>{})
+  const gain=sources[i+1].gain.gain,now=context.currentTime
+  gain.setTargetAtTime(+on,now,.005)
+  if(on){
+   const hit=context.createBufferSource();hit.buffer=hits[i];hit.connect(master);hit.start()
+  }
+  btn.setAttribute('aria-pressed',on)
+  stage.classList.toggle('rave',active[3])
+  $('#title').textContent=active[3]?'MAX OUT':active[2]?'GROOVE':active[1]?'BOUNCE':'LIFTOFF'
+  last=-1
+ }
+}
+const g=$('#scope').getContext('2d')
+const fmt=n=>String(n).padStart(2,'0')
+let lastDraw=0
+function paint(now){
+ requestAnimationFrame(paint)
+ const t=Math.max(0,(now-start)/1000),step=Math.floor(t/tick)%64,col=step%16,bar=step-col
+ if(last!==step){
+  $('#counter').textContent=fmt(1+bar/16)+'.'+fmt(col+1)
+  for(let i=0;i<16;i++){
+   cols[i].classList.toggle('now',col===i)
+   for(let j=0;j<5;j++){
+    const pad=pads[j][bar+i],lit=active[tracks[j]]&&pad
+    cols[i].children[j+1].className='pad'+(lit?' lit':'')+(lit===1?' low':'')
+   }
+  }
+  labels.forEach((el,j)=>el.classList.toggle('on',active[tracks[j]]))
+  last=step
+ }
+ if(now-lastDraw<25)return
+ lastDraw=now
+ g.clearRect(0,0,1350,176)
+ const p=Math.floor(t*rate), n=149,count=85
+ for(let i=0;i<n;i++){
+  let a=0
+  for(let k=0;k<count;k+=3){
+   const ix=(p+i*count+k+length-3600)%length
+   let v=stems[0][0][ix]
+   for(let j=1;j<4;j++)if(active[j])v+=stems[j][0][ix]
+   a=Math.max(a,Math.abs(v))
+  }
+  const h=Math.round(4+79*Math.tanh(a*2.3))
+  g.fillStyle=active[3]?(i%5?'#ff54ae':'#e6ff55'):active[2]?'#69efbb':active[1]?'#ff733f':'#ffd15c'
+  g.fillRect(i*9,88-h,6,h*2)
+ }
+}
+requestAnimationFrame(paint)
+</script>
+</html>

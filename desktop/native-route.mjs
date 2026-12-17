@@ -1,0 +1,179 @@
+import { defaultVisionSlot, selectModel } from './config.mjs'
+import { infer } from './vision.mjs'
+import { planValen } from './valen-decision.mjs'
+import { planAnthropic } from './anthropic.mjs'
+import { planChatVision } from './chat-vision.mjs'
+import { planDeepSeek } from './deepseek-vision.mjs'
+import { voiceLabel } from './voice-intent.mjs'
+import { supportsFlow } from './voice-flow.mjs'
+
+const planners = new Map([
+  ['primary', infer],
+  ['alternate', infer],
+  ['deepseek', planDeepSeek],
+  ['anthropic', planAnthropic],
+  ['chat', planChatVision],
+  ['valen', planValen],
+])
+
+// Every source of a proposal (early, spoken step, typed or follow-up) uses
+// this same provider binding. An OCR profile can never acquire an image.
+export function nativePlanner(slot, provider, screenshotSize) {
+  const run = planners.get(slot)
+  if (!run || !provider || provider.textOnly) throw Error('所选模型不支持原生视觉')
+  const usesCoordinates = slot === 'chat' || slot === 'deepseek'
+  return (task, frame, signal) => {
+    const size = usesCoordinates && task.config.desktop && !task.landmarks && screenshotSize?.(frame)
+    return run(provider, size ? { ...task, screenshotSize: size } : task, frame, signal)
+  }
+}
+
+export function executionSettings(options, config, textVerifier = false, fastDecider = false) {
+  if (!['vision', 'local'].includes(options.mode)) throw Error('未知的后端')
+  if (options.desktop === true && options.realtime === true && !options.guide) {
+    if (!config.realtimeKey) throw Error('未配置豆包语音 API Key（SKYDIVE_REALTIME_API_KEY）')
+    return {
+      mode: 'vision',
+      modelSlot: 'realtime',
+      brain: 'single',
+      fastDecision: false,
+      desktop: true,
+      region: options.region ?? null,
+      guide: false,
+      quick: false,
+      speed: 'fast',
+      instructions: String(options.instructions ?? '')
+        .trim()
+        .slice(0, 1200),
+      localOcr: false,
+      verifyGoal: false,
+      reviseGoal: false,
+      autoApprove: true,
+      realtime: true,
+      fastClicks: true,
+      countdown: false,
+      incremental: false,
+      continuous: false,
+      prelocate: false,
+    }
+  }
+  const vision = options.mode === 'vision'
+  const modelSlot = vision ? (options.modelSlot ?? defaultVisionSlot(config)) : 'primary'
+  if (!planners.has(modelSlot)) throw Error('所选模型未配置，请检查设置')
+  const provider = vision && selectModel(config, modelSlot)
+  if (vision && ['primary', 'alternate'].includes(modelSlot) && !provider.token)
+    throw Error('所选模型未配置，请检查设置')
+  const native = vision && !provider.textOnly
+  if (options.brain != null && !['single', 'dual'].includes(options.brain)) throw Error('未知的执行模式')
+  const desktop = options.desktop === true
+  const realtime = desktop && options.realtime === true && !options.guide
+  if (realtime && !config.realtimeKey) throw Error('未配置豆包语音 API Key（SKYDIVE_REALTIME_API_KEY）')
+  const autoApprove = desktop && !options.guide && (options.autoApprove === true || realtime)
+  const dual = native && options.brain === 'dual' && !autoApprove
+  const fastDecision = dual && fastDecider && modelSlot !== 'valen' && !options.guide
+  const settings = {
+    mode: options.mode,
+    modelSlot,
+    brain: dual ? 'dual' : 'single',
+    fastDecision,
+    desktop,
+    region: desktop ? (options.region ?? null) : null,
+    guide: !!options.guide,
+    quick: options.quick !== false,
+    speed: ['slow', 'normal', 'fast'].includes(options.speed) ? options.speed : native ? 'fast' : 'normal',
+    instructions: String(options.instructions ?? '')
+      .trim()
+      .slice(0, 1200),
+    localOcr: desktop && (vision ? provider.textOnly : options.localOcr === true),
+    verifyGoal: !!(options.verifyGoal && textVerifier && provider.textOnly && !options.guide),
+    reviseGoal: !!(vision && !options.guide && (provider.textOnly || fastDecision)),
+    autoApprove,
+    realtime,
+    fastClicks: desktop && !dual && (options.fastClicks === true || autoApprove),
+    countdown: !dual && options.countdown !== false && !autoApprove,
+  }
+  settings.incremental = vision && !settings.verifyGoal && (options.incremental ?? native) === true
+  settings.continuous = native && options.continuous !== false && supportsFlow(settings)
+  settings.prelocate =
+    modelSlot === 'deepseek' &&
+    settings.continuous &&
+    desktop &&
+    !settings.guide &&
+    options.prelocate === true
+  if (settings.continuous) settings.fastClicks = settings.countdown = false
+  if (realtime) {
+    settings.incremental = false
+    settings.continuous = false
+    settings.prelocate = false
+    settings.verifyGoal = false
+  }
+  return settings
+}
+
+// Independent visual reader, with no access to the proposed coordinates.
+// Only its agreement can be consumed. It can never dispatch, replace the
+// target, skip human approval, or carry an authorization into a later step.
+async function readTarget(plan, task, image, signal) {
+  signal.throwIfAborted()
+  const unit = voiceLabel(task.goal)
+  const goal =
+    unit?.gesture === 'click' && !unit.desired
+      ? 'Mark ' + unit.label
+      : 'Mark only the center of the next click target for this goal. If unclear, answer done. Goal: ' +
+        (typeof task.goal === 'string' ? task.goal : JSON.stringify(task.goal))
+  const read = {
+    goal,
+    latestRevision: task.goal?.revisions?.at(-1),
+    activity: task.activity,
+    history: unit ? [] : task.history.slice(-4),
+    memory: [],
+    config: { ...task.config, guide: true, speed: 'fast', incremental: false },
+    controls: task.controls,
+    rounds: 1,
+    voice: false,
+    reviewing: true,
+    landmarks: task.landmarks,
+    label: task.label,
+  }
+  const limit = AbortSignal.any([signal, AbortSignal.timeout(4500)])
+  let result
+  try {
+    result = await plan(read, image, limit)
+    limit.throwIfAborted()
+  } catch {
+    signal.throwIfAborted()
+    throw Error('视觉核验未完成，已取消点击')
+  }
+  return result
+}
+
+// For explicit speech steps the target is already known. Both readers can
+// start together. Hold the result until there is a proposed click to compare.
+// Other requests may result in a non-click, so defer the second call.
+export function visualReviewer(plan, task, image, earlySignal, timing) {
+  const read = async (signal) => {
+    const start = performance.now()
+    try {
+      return await readTarget(plan, task, image, signal)
+    } finally {
+      timing?.('visualReviewer', start)
+    }
+  }
+  const pending = earlySignal && read(earlySignal).catch(() => null)
+  return async (click, signal) => {
+    signal.throwIfAborted()
+    const result = await (pending || read(signal))
+    signal.throwIfAborted()
+    if (!Array.isArray(result)) throw Error('视觉核验未完成，已取消点击')
+    const [point, ...tail] = result
+    if (
+      point?.name !== 'mark' ||
+      tail.length > 1 ||
+      tail.some((a) => a.name !== 'done') ||
+      ![point.x, point.y, click.x, click.y].every((n) => Number.isInteger(n) && n >= 0 && n <= 1000) ||
+      Math.abs(point.x - click.x) > (task.landmarks ? 0 : 24) ||
+      Math.abs(point.y - click.y) > (task.landmarks ? 0 : 18)
+    )
+      throw Error('两次定位不一致，已取消点击')
+  }
+}

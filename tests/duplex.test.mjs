@@ -1,0 +1,408 @@
+import assert from 'node:assert/strict'
+import test from 'node:test'
+import { readFileSync } from 'node:fs'
+import { runInNewContext } from 'node:vm'
+import { setImmediate as flush } from 'node:timers/promises'
+import { speechEvidence, SpeechTurns } from '../desktop/duplex.mjs'
+import { VoiceOnset } from '../desktop/incremental.mjs'
+import { Session, defaults } from '../src/session.mjs'
+
+function setup() {
+  const events = []
+  const turns = new SpeechTurns({
+    preview: { partial: (text) => events.push(text), cancel: () => events.push('clear') },
+    takeover: () => events.push('takeover'),
+    transcript: () => {},
+    submit: (text) => events.push('submit ' + text),
+    stop: () => events.push('stop'),
+    timing: () => {},
+  })
+  return { events, turns }
+}
+
+test('a revised command owns preview and commit, including a late withdrawal', () => {
+  const { turns, events } = setup()
+  const old = turns.begin()
+  turns.partial('click no', old)
+  const current = turns.begin()
+  turns.partial('click yes', current)
+  turns.finish(old, 'no')
+  turns.finish(current, 'yes')
+  turns.finish(current, 'yes')
+  turns.partial('stale', current)
+  turns.cancel(old)
+  turns.cancel(current)
+  turns.cancel(current)
+  assert.deepEqual(events, [
+    'takeover',
+    'click no',
+    'clear',
+    'takeover',
+    'click yes',
+    'clear',
+    'submit yes',
+    'clear',
+    'stop',
+  ])
+})
+
+test('stop or manual takeover invalidates both buffered and committed speech', () => {
+  const { turns, events } = setup()
+  const old = turns.begin()
+  turns.reset()
+  turns.finish(old, 'late voice')
+  const next = turns.begin()
+  turns.finish(next, 'ok')
+  turns.reset()
+  turns.cancel(next)
+  assert.deepEqual(events, ['takeover', 'clear', 'takeover', 'clear', 'submit ok', 'clear'])
+})
+
+test('10 ms audio packets preserve every sample across audio render quanta', () => {
+  const script = readFileSync(new URL('../ui/audio-worklet.js', import.meta.url), 'utf8')
+  for (const sampleRate of [16000, 24000]) {
+    let worklet
+    const packets = []
+    runInNewContext(script, {
+      AudioWorkletProcessor: class {},
+      sampleRate,
+      registerProcessor: (_, Processor) => {
+        worklet = new Processor()
+      },
+    })
+    worklet.port = { postMessage: (chunk) => packets.push([...chunk]) }
+    const input = Float32Array.from({ length: sampleRate / 5 }, (_, i) => i)
+    for (let i = 0; i < input.length; i += 128) worklet.process([[input.subarray(i, i + 128)]])
+    assert.equal(packets.length, 20)
+    assert.ok(packets.every((packet) => packet.length === sampleRate / 100))
+    assert.deepEqual(packets.flat(), [...input])
+  }
+})
+
+async function reviewing(assess) {
+  const clicks = []
+  const session = new Session({
+    plan(task) {
+      task.observe({ hash: task.rounds })
+      task.setReviewer(() => {})
+      return task.history.length
+        ? [{ name: 'done', text: 'Tab opened' }]
+        : [{ name: 'click', x: 280, y: 620 }]
+    },
+    assessAction: (a) => a,
+    revalidatePlan: () => true,
+    recordAction() {},
+    perform: (a) => clicks.push(a.name),
+  }, () => {})
+  session.config = { ...defaults, mode: 'vision', brain: 'dual', desktop: true, fastDecision: true, quick: false }
+  const turns = new SpeechTurns({
+    preview: { cancel() {}, partial() {} },
+    timing() {},
+    transcript() {},
+    classify: () => assess,
+    takeover: () => session.takeOver(),
+    holdInput: (owner) => session.holdVoiceInput(owner),
+    submit(text, route) {
+      if (route === 'pause') return session.takeOver()
+      if (route === 'stop') return session.stop()
+      assert.equal(route, 'unknown')
+    },
+  })
+  const run = session.submit('Open a tab')
+  await flush()
+  assert.equal(session.state.phase, 'review')
+  return { session, turns, clicks, run, approve: session.review.bind(session, session.state.id, true) }
+}
+
+function reserve(turns, session) {
+  const { task, controller } = session
+  return turns.onset(() => session.task === task && session.controller === controller)
+}
+
+test('five 10 ms packets block an approval before any transcript or network call', async () => {
+  const requests = []
+  const { session, turns, clicks, run, approve } = await reviewing((s) => requests.push(s))
+  const onset = new VoiceOnset()
+  const packet = new Float32Array(160).fill(0.05)
+  for (let i = 0; i < 4; i++) assert.equal(onset.push(packet), false)
+  assert.equal(onset.push(packet), true)
+  assert.equal(reserve(turns, session), true)
+  const hold = session.voiceHold
+  assert.equal(hold.task, session.task)
+  assert.equal(hold.owner, undefined)
+  assert.equal(turns.current, undefined)
+  assert.equal(reserve(turns, session), false)
+  approve()
+  await flush()
+  assert.deepEqual(clicks, [])
+  turns.local('停', false)
+  assert.equal(session.voiceHold, hold)
+  await turns.local('停止', true)
+  await run
+  assert.equal(session.state.phase, 'idle')
+  assert.equal(session.voiceHold, null)
+  assert.deepEqual(clicks, [])
+  assert.deepEqual(requests, [])
+})
+
+test('a background verdict after onset lets one reviewed action proceed once', async () => {
+  const decision = Promise.withResolvers()
+  const { session, turns, clicks, run, approve } = await reviewing(() => decision.promise)
+  reserve(turns, session)
+  const hold = session.voiceHold
+  approve()
+  turns.local('小王', false)
+  turns.local('小王，帮我递杯水', true)
+  await flush()
+  assert.equal(session.voiceHold, hold)
+  assert.deepEqual(clicks, [])
+  decision.resolve('background')
+  await run
+  assert.equal(session.state.phase, 'done')
+  assert.equal(session.voiceHold, null)
+  assert.deepEqual(clicks, ['click'])
+})
+
+test('lost speech, decoder stalls, muting and uncertain decisions never revive a stale approval', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] })
+  for (const phase of ['mute', 'audio', 'partial', 'pending', 'unknown', 'error']) {
+    const decision = Promise.withResolvers()
+    const { session, turns, clicks, run, approve } = await reviewing(() => decision.promise)
+    reserve(turns, session)
+    approve()
+    await flush()
+    if (phase === 'mute') turns.reset()
+    else if (phase === 'partial') turns.local('St', false)
+    else if (phase !== 'audio') turns.local('Plause', true)
+    if (phase === 'unknown') decision.resolve('unknown')
+    if (phase === 'error') decision.reject(Error('offline'))
+    await flush()
+    if (['audio', 'partial', 'pending'].includes(phase)) {
+      t.mock.timers.tick(2999)
+      assert.ok(session.voiceHold)
+      t.mock.timers.tick(1)
+    }
+    decision.resolve('background')
+    await run
+    assert.equal(session.state.phase, 'paused', phase)
+    assert.equal(session.voiceHold, null)
+    assert.deepEqual(clicks, [])
+  }
+})
+
+test('a pre-transcript guard cannot pause a newer task at timeout', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] })
+  const { session, turns, run, clicks } = await reviewing(() => 'unknown')
+  reserve(turns, session)
+  const next = session.submit('Another tab')
+  await run
+  await flush()
+  assert.equal(session.state.phase, 'review')
+  t.mock.timers.tick(3000)
+  assert.equal(session.state.phase, 'review')
+  assert.equal(session.voiceHold, null)
+  t.mock.timers.reset()
+  session.review(session.state.id, true)
+  await next
+  assert.deepEqual(clicks, ['click'])
+})
+
+test('a pending final cannot shorten the next acoustic guard or release an earlier approval', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] })
+  const first = Promise.withResolvers()
+  const { session, turns, clicks, run, approve } = await reviewing(() => first.promise)
+  turns.local('Click Help', true)
+  approve()
+  t.mock.timers.tick(1900)
+  assert.equal(reserve(turns, session), true)
+  first.resolve('background')
+  await flush()
+  t.mock.timers.tick(1200)
+  assert.ok(session.voiceHold)
+  turns.local('stop', true)
+  await run
+  assert.equal(session.state.phase, 'idle')
+  assert.equal(session.voiceHold, null)
+  assert.deepEqual(clicks, [])
+})
+
+test('a late ASR result after a stalled burst cannot restart the paused command', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] })
+  const { session, turns, run, clicks } = await reviewing(() => 'start')
+  const submissions = []
+  turns.submit = (text) => submissions.push(text)
+  reserve(turns, session)
+  t.mock.timers.tick(3000)
+  await run
+  turns.local('click', false)
+  turns.local('click Submit', true)
+  await flush()
+  assert.deepEqual(submissions, [])
+  assert.deepEqual(clicks, [])
+  assert.equal(session.state.phase, 'paused')
+  turns.local('Click Help', true)
+  await flush()
+  assert.deepEqual(submissions, ['Click Help'])
+})
+
+test('a new burst prevents a prior in-flight start verdict from launching a stale task', async () => {
+  const decision = Promise.withResolvers()
+  const events = []
+  const turns = new SpeechTurns({
+    timing() {}, transcript() {}, preview: { cancel() {} },
+    classify: () => () => decision.promise,
+    submit: (text, route) => events.push(route ?? text),
+  })
+  assert.equal(turns.onset(() => true), false)
+  const pending = turns.finish(turns.begin(), 'Click Help')
+  assert.equal(turns.onset(() => true), true)
+  decision.resolve('start')
+  await flush()
+  assert.deepEqual(events, [])
+  await turns.local('stop', true)
+  await pending
+  assert.deepEqual(events, ['stop'])
+})
+
+test('dual partial stop and pause hold immediately and do not need the remote classifier', async () => {
+  for (const [text, phase] of [['停止', 'idle'], ['Stop!', 'idle'], ['暂停。', 'paused'], ['Pause', 'paused']]) {
+    const requests = []
+    const { session, turns, clicks, run, approve } = await reviewing((s) => requests.push(s))
+    turns.local(text, false)
+    const hold = session.voiceHold
+    assert.equal(hold.task, session.task)
+    approve()
+    turns.local(text, false)
+    await flush()
+    assert.equal(session.voiceHold, hold)
+    assert.deepEqual(clicks, [])
+    await turns.local(text, true)
+    await run
+    approve()
+    assert.equal(session.state.phase, phase)
+    assert.equal(session.voiceHold, null)
+    assert.deepEqual(clicks, [])
+    assert.deepEqual(requests, [])
+  }
+})
+
+test('a background verdict releases a temporary hold after a misleading prefix', async () => {
+  const result = Promise.withResolvers()
+  const { session, turns, clicks, run, approve } = await reviewing(() => result.promise)
+  turns.local('stop', false)
+  approve()
+  turns.local('stop by the office, Sam', true)
+  await flush()
+  assert.deepEqual(clicks, [])
+  result.resolve('background')
+  await run
+  assert.equal(session.state.phase, 'done')
+  assert.deepEqual(clicks, ['click'])
+})
+
+test('an executing dual flow advances on ordinary speech but freezes on a stop fragment', async () => {
+  const { session, turns, clicks, run, approve } = await reviewing(() => 'unknown')
+  const turn = turns.begin()
+  const seen = []
+  turn.flow = {
+    started: true,
+    update: (text) => seen.push(text),
+    freeze() { this.frozen = true },
+    cancel() { this.closed = true },
+  }
+  turns.partial('Click Help then click Search', turn)
+  assert.equal(reserve(turns, session), false)
+  assert.deepEqual(seen, ['Click Help then click Search'])
+  assert.equal(session.voiceHold, undefined)
+  turns.partial('Click Help then stop', turn)
+  assert.ok(turn.flow.frozen && turn.flow.hold)
+  assert.equal(session.voiceHold.task, session.task)
+  approve()
+  await flush()
+  assert.deepEqual(clicks, [])
+  await turns.finish(turn, 'stop')
+  await run
+  assert.equal(session.state.phase, 'idle')
+  assert.deepEqual(clicks, [])
+})
+
+test('an unresolved interruption cannot release an old approval on uncertainty, error or reset', async () => {
+  for (const action of ['unknown', 'error', 'reset']) {
+    const { session, turns, clicks, run, approve } = await reviewing(async () => {
+      if (action === 'error') throw Error('offline')
+      return 'unknown'
+    })
+    turns.local('停下', false)
+    approve()
+    if (action === 'reset') turns.reset()
+    else turns.local('停下来，听我说', true)
+    await run
+    assert.equal(session.state.phase, 'paused')
+    assert.deepEqual(clicks, [])
+  }
+})
+
+test('a local control supersedes speculative planning and an incomplete ASR segment', async () => {
+  const pending = Promise.withResolvers()
+  const events = []
+  let signal
+  const turns = new SpeechTurns({
+    preview: { cancel() {} },
+    prepare: () => ({ cancel() {}, partial() { events.push('partial') } }),
+    timing() {},
+    transcript() {},
+    classify: () => (_text, _final, s) => { signal = s; return pending.promise },
+    submit: (_, route) => events.push(route),
+  })
+  turns.local('Click Help', false)
+  turns.local('Click Help then', true)
+  turns.local('停止', false)
+  assert.equal(signal.aborted, true)
+  turns.local('停止', true)
+  pending.resolve('start')
+  await flush()
+  assert.deepEqual(events, ['stop'])
+})
+
+test('speech evidence distinguishes a mic toggle from ongoing listening and limits dialogue to the active task', () => {
+  const base = { id: 'u1', text: '先别保存', final: false, captured: 100, decision: 220 }
+  const task = { goal: '修改海报', revisions: ['先改标题', '改成蓝色'], history: [{ name: 'type', text: 'private' }] }
+  const input = speechEvidence({ ...base, task, openedAgo: 560, phase: 'paused' })
+  assert.equal(input.speech.source, 'ambient')
+  assert.equal(input.speech.captured_ms, 100)
+  assert.equal(input.decision_ms, 220)
+  assert.match(input.visible_context, /560 ms/)
+  assert.deepEqual(input.dialogue, [{ role: 'user', text: '改成蓝色' }])
+  assert.equal(input.task.state, 'paused')
+  assert.match(input.task.summary, /修改海报/)
+  assert.doesNotMatch(JSON.stringify(input), /private|先改标题/)
+  for (const task of [undefined, { local: true, goal: 'private' }, { external: true, goal: 'private' },
+    { goal: 'Type private' }, { goal: '输入 private' }, { goal: 'private'.repeat(50) }]) {
+    const current = speechEvidence({ ...base, task, openedAgo: Infinity })
+    assert.deepEqual(current.dialogue, [])
+    assert.equal(current.speech.source, 'ambient')
+    assert.doesNotMatch(JSON.stringify(current), /private|toggle-on|push_to_talk/)
+  }
+})
+
+test('only the running clause can own its final speech hold', async () => {
+  const verdict = Promise.withResolvers()
+  const { turns, session, approve, run, clicks } = await reviewing(() => verdict.promise)
+  const turn = turns.begin()
+  turn.flow = {
+    started: true,
+    freeze() {},
+    finish() { this.ended = true },
+  }
+  const pending = turns.finish(turn, 'Click on Appearance then click on Performance')
+  assert.equal(session.voiceHold.owner, turn.flow)
+  approve()
+  await flush()
+  assert.deepEqual(clicks, [])
+  verdict.resolve('start')
+  await pending
+  assert.equal(turn.flow.ended, true)
+  assert.equal(session.voiceHold, null)
+  await run
+  assert.deepEqual(clicks, ['click'])
+})

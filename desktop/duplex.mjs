@@ -1,0 +1,336 @@
+import { cancelled, unfinished } from './voice-intent.mjs'
+
+// A stalled decoder must not keep an approved input queued indefinitely.
+// This is a watchdog, not a speech endpoint or permission to resume.
+const holdWatchdogMs = 3000
+
+// Only whole control utterances bypass classification. "Cancel saving" can
+// change one step of an existing task, and "click Stop" can name a button.
+function localControl(text) {
+  const command = text.trim().replace(/[。.!！]+$/, '').trim()
+  if (/^(?:请?(?:暂停|先暂停|先等一下|停一下|等一下)|(?:please )?(?:pause|hold on))$/i.test(command))
+    return 'pause'
+  if (/^(?:请?(?:停|停止|停下|取消)(?:操作|任务|执行)?|(?:please )?(?:stop|cancel)(?: the (?:whole )?task)?(?: now)?)$/i.test(command))
+    return 'stop'
+}
+
+// Restrict speech context to the active request. Never copy session memory,
+// submitted field values, assistant responses or unrelated background speech.
+function contextLine(text) {
+  if (
+    typeof text !== 'string' ||
+    text.length > 240 ||
+    /[“”"「」@]|\d{6}|输入|填入|写入|粘贴|密码|密钥|口令|验证码|邮箱|手机号|身份证|\b(?:type|enter|password|secret|token|passcode|paste|api[ _-]?key)\b/i.test(text)
+  )
+    return null
+  return text
+}
+
+export function speechEvidence({ id, text, final, captured, decision, openedAgo, task, phase, fullText }) {
+  const active = task && !task.local && !task.external
+  const original = active && contextLine(task.goal)
+  const revision = active && contextLine(task.revisions?.at(-1))
+  const latest = task?.revisions?.length ? revision : original
+  const source = Number.isFinite(openedAgo)
+    ? `First utterance after microphone toggle-on (${openedAgo} ms). The microphone stays open.`
+    : 'The microphone remains open across utterances.'
+  // Keep the bounded first action as the question, and preserve the rest of
+  // the utterance as evidence about the addressee and any qualifications.
+  const context = !final && fullText && fullText !== text
+    ? ' Full partial transcript: ' + JSON.stringify(fullText.slice(0, 480))
+    : ''
+  // The button and keyboard shortcut both toggle an open microphone.
+  // Neither reports a held key or a known speaker.
+  return {
+    decision_ms: decision,
+    speech: {
+      utterance_id: id, captured_ms: captured, transcript: text,
+      stage: final ? 'final' : 'partial', source: 'ambient',
+    },
+    dialogue: latest ? [{ role: 'user', text: latest }] : [],
+    task: task ? {
+      id: 'active-task', state: phase === 'paused' ? 'paused' : 'running',
+      summary: original && revision ? original + '\nLatest revision: ' + revision : latest || null,
+    } : null,
+    visible_context: source + context,
+  }
+}
+
+// Exactly one utterance may submit a task. A draft can prepare but never submit.
+// Keep its identity after commit so a late withdrawal can stop that same task.
+export class SpeechTurns {
+  constructor({ preview, takeover, transcript, submit, stop, timing, prepare, incomplete, createFlow, classify, holdInput }) {
+    Object.assign(this, {
+      preview,
+      takeover,
+      transcript,
+      submit,
+      stop,
+      timing,
+      prepare,
+      incomplete,
+      createFlow,
+      classify,
+      holdInput,
+    })
+  }
+
+  // Reserve the input gate before the recognizer produces any words. Don't
+  // open a turn, send a request or cancel a running task on energy alone.
+  // During a growing utterance its semantic gate already owns the input.
+  onset(active = () => true) {
+    this.discardSegment = false
+    if (this.acoustic || (this.current && !this.current.committed)) return false
+    const release = this.holdInput?.()
+    if (!release && !this.current?.decision) return false
+    // A pending final now waits for THIS guard. Its older deadline must
+    // not cut short the next speaker's recognition window.
+    clearTimeout(this.current?.timeout)
+    const guard = (this.acoustic = { release, active, ...Promise.withResolvers() })
+    guard.timeout = setTimeout(() => {
+      if (this.acoustic === guard) this.expire()
+    }, holdWatchdogMs)
+    guard.timeout.unref?.()
+    return true
+  }
+
+  takeGuard() {
+    const guard = this.acoustic
+    if (guard) {
+      this.acoustic = null
+      clearTimeout(guard.timeout)
+      guard.resolve()
+    }
+    return guard
+  }
+
+  watch(turn) {
+    if (!turn.release) return
+    clearTimeout(turn.timeout)
+    turn.timeout = setTimeout(() => {
+      if (this.current === turn && turn.release) this.expire()
+    }, holdWatchdogMs)
+    turn.timeout.unref?.()
+  }
+
+  expire() {
+    const missingFinal = !!this.acoustic || !this.current?.committed
+    this.reset()
+    // A decoder that catches up after the pause must not submit an old
+    // segment as a new task. A fresh onset or endpoint ends this quarantine.
+    this.discardSegment = missingFinal
+  }
+
+  begin() {
+    const guard = this.takeGuard()
+    this.reset(true)
+    const assess = this.classify?.()
+    if (!assess) this.takeover()
+    const turn = (this.current = { start: performance.now(), committed: false, assess })
+    if (guard?.release) {
+      if (assess && guard.active()) {
+        // Transfer the SAME hold across the first partial and final verdict.
+        // Releasing and reacquiring it can wake an already approved click.
+        turn.release = guard.release
+        turn.acousticOwner = guard.active
+        this.watch(turn)
+      } else guard.release()
+    }
+    turn.draft = this.prepare?.(turn)
+    turn.flow = this.createFlow?.(turn)
+    return turn
+  }
+
+  // Keep the same draft budget across an ASR endpoint that splits an
+  // unfinished sentence. Never dispatch a dangling "click" or "and then".
+  local(text, final) {
+    if (this.discardSegment) {
+      if (final) this.discardSegment = false
+      return
+    }
+    const turn = this.current && !this.current.committed ? this.current : this.begin()
+    clearTimeout(turn.wait)
+    // A clear stop on the next ASR segment overrides a dangling "click" or "then".
+    if (turn.assess && localControl(text)) {
+      if (final) return this.finish(turn, text)
+      return this.partial(text, turn)
+    }
+    if (!turn.assess && turn.draft && final && cancelled(text.trim())) {
+      this.reset()
+      return this.stop()
+    }
+    if (turn.prefix) {
+      const gap = /[a-z]$/i.test(turn.prefix) && /^[a-z]/i.test(text) ? ' ' : ''
+      text = turn.prefix + gap + text
+    }
+    if (!final) return this.partial(text, turn)
+    if (turn.draft && (unfinished(text) || turn.flow?.awaitingReplacement?.(text))) {
+      turn.prefix = text.replace(/[。.!！]$/, '')
+      // The endpoint can revise the last partial. Retire its verdict and
+      // debounce before waiting for the rest of the same utterance.
+      turn.decision?.abort()
+      turn.assessmentText = undefined
+      turn.assessmentAccepted = false
+      turn.flow?.freeze({ discardLookup: true })
+      if (turn.flow?.started) turn.flow.hold = true
+      turn.wait = setTimeout(() => {
+        if (turn !== this.current || turn.committed) return
+        this.reset()
+        this.incomplete?.(turn)
+      }, 1200)
+      return
+    }
+    this.finish(turn, text)
+  }
+
+  partial(text, turn) {
+    if (!turn || turn !== this.current || turn.committed) return
+    if (!turn.heard) {
+      this.timing('firstPartial', turn.start)
+      turn.heard = true
+    }
+    this.transcript(text, false)
+    if (turn.assess) {
+      // Freeze an earlier task before yielding to ASR debounce or the network.
+      // A background verdict can release it. Ordinary continuation of this
+      // turn's own running flow must still be able to advance while speaking.
+      const interrupt = localControl(text) || cancelled(text) || /^(?:改口|revise\b)/i.test(text.trim())
+      if (!turn.flow?.started || interrupt) turn.release ??= this.holdInput?.()
+      this.watch(turn)
+      if (interrupt) {
+        turn.interrupted = true
+        turn.decision?.abort()
+        turn.flow?.freeze({ discardLookup: true })
+        if (turn.flow?.started) turn.flow.hold = true
+        turn.draft?.cancel()
+        return
+      }
+      if (turn.interrupted) return
+    }
+    if (turn.assess && !turn.flow?.started) {
+      // Don't abort a still-valid assessment for every syllable of the
+      // following clause. VoiceFlow independently checks the current full
+      // transcript, stability, and corrections before it can release a step.
+      const candidate = turn.flow?.decisionPrefix?.(text) ?? text
+      turn.latestText = text
+      if (turn.assessmentText === candidate) {
+        if (turn.assessmentAccepted) this.preparePartial(turn, text)
+        return
+      }
+      if (turn.assessmentText) turn.flow?.freeze({ discardLookup: true })
+      turn.assessmentText = candidate
+      turn.assessmentAccepted = false
+      this.check(turn, candidate, false)
+      return
+    }
+    this.preparePartial(turn, text)
+  }
+
+  preparePartial(turn, text) {
+    turn.flow?.update(text)
+    if (turn.flow?.started || turn.flow?.closed) return
+    if (turn.draft) turn.draft.partial(text)
+    else this.preview.partial(text)
+  }
+
+  finish(turn, text) {
+    if (!turn || turn !== this.current || turn.committed) return
+    turn.committed = true
+    clearTimeout(turn.wait)
+    if (turn.assess) {
+      turn.flow?.freeze()
+      if (turn.flow?.started) turn.flow.hold = true
+      turn.release ??= this.holdInput?.(turn.flow?.started ? turn.flow : undefined)
+      this.watch(turn)
+      return this.check(turn, text, true)
+    }
+    this.commit(turn, text)
+  }
+
+  async check(turn, text, final) {
+    turn.decision?.abort()
+    const job = (turn.decision = new AbortController())
+    try {
+      const result =
+        (final && localControl(text)) ||
+        (await turn.assess(text, final, job.signal, turn.draft?.activity, final ? undefined : () => turn.latestText))
+      // A previous final can still be in flight when someone starts
+      // speaking again, even before there is a Session task to hold.
+      if (final && this.acoustic && !job.signal.aborted) await this.acoustic.promise
+      if (job.signal.aborted || turn !== this.current) return
+      if (final) {
+        if (result === 'start') return this.commit(turn, text)
+        if (turn.flow?.started && (result === 'background' || result === 'unknown')) turn.flow.reject()
+        else turn.flow?.cancel()
+        turn.draft?.cancel()
+        this.preview.cancel()
+        this.transcript('', true)
+        if (result === 'unknown') this.pauseHeld(turn)
+        if (result !== 'background') this.submit(text, result)
+        return
+      }
+      if (result === 'start' && !turn.committed) {
+        turn.assessmentAccepted = true
+        this.preparePartial(turn, turn.latestText ?? text)
+      }
+    } catch {
+      if (!job.signal.aborted && turn === this.current && final) {
+        this.pauseHeld(turn)
+        turn.flow?.reject()
+        turn.draft?.cancel()
+        this.preview.cancel()
+        this.transcript('', true)
+        this.incomplete?.(turn)
+      }
+    } finally {
+      if (turn.decision === job) turn.decision = null
+      if (final) this.release(turn)
+    }
+  }
+
+  release(turn) {
+    clearTimeout(turn.timeout)
+    turn.release?.()
+    turn.release = null
+    turn.acousticOwner = null
+  }
+
+  pauseHeld(turn) {
+    if (turn.release && (turn.acousticOwner?.() ?? true)) this.takeover?.()
+  }
+
+  commit(turn, text) {
+    turn.draft?.seal(text)
+    this.preview.cancel()
+    this.transcript('', true)
+    this.timing('speechEndpoint', turn.start)
+    turn.flow?.finish(text)
+    if (turn.flow?.started || turn.flow?.closed) return
+    this.submit(text)
+  }
+
+  cancel(turn) {
+    if (!turn || turn !== this.current) return
+    this.reset()
+    if (turn.committed || turn.flow?.started) this.stop()
+  }
+
+  reset(preserveFinalFlow = false) {
+    this.discardSegment = false
+    const guard = this.takeGuard()
+    if (guard?.release) {
+      if (guard.active()) this.takeover?.()
+      guard.release()
+    }
+    if (!this.current) return
+    clearTimeout(this.current.wait)
+    this.current.decision?.abort()
+    if (!preserveFinalFlow || this.current.interrupted) this.pauseHeld(this.current)
+    this.release(this.current)
+    if (!preserveFinalFlow || !this.current.flow?.ended) this.current.flow?.cancel()
+    this.current.draft?.cancel()
+    this.current = null
+    this.preview.cancel()
+    this.transcript('', true)
+  }
+}

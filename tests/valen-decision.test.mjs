@@ -1,0 +1,348 @@
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import { loadConfig, modelMenu, selectModel } from '../desktop/config.mjs'
+import { askValen, locateWithValen, planValen } from '../desktop/valen-decision.mjs'
+import { createGoalVerifier, planWithGoalCheck } from '../desktop/goal-check.mjs'
+import { needsReview } from '../src/actions.mjs'
+import { Session } from '../src/session.mjs'
+
+const IMAGE = 'data:image/jpeg;base64,AAAA'
+
+const complete = {
+  name: 'goal_status',
+  type: 'choice',
+  choice: 'complete',
+  probabilities: [{ value: 'complete', probability: 0.98 }],
+}
+
+test('Valen can finish a text-planned task using only fresh visible state', async () => {
+  const verifier = createGoalVerifier(loadConfig('/missing', {}))
+  const task = { goal: 'Choose Sunset and set the title to Summit', canVerifyGoal: () => true }
+  const visibleState = { theme: 'dusk', title: 'Summit' }
+  let pendingPlan
+  const actions = await planWithGoalCheck({
+    verifier,
+    task,
+    visibleState,
+    signal: new AbortController().signal,
+    plan: (signal) => {
+      pendingPlan = signal
+      return new Promise((_, reject) => {
+        signal.addEventListener('abort', () => reject(signal.reason), { once: true })
+      })
+    },
+    send: async (url, init) => {
+      assert.equal(url, 'https://api.valen-team.workers.dev/v1/decisions')
+      assert.equal(init.headers.Authorization, undefined)
+      assert.equal(init.redirect, 'error')
+      const body = JSON.parse(init.body)
+      assert.deepEqual(JSON.parse(body.input), { goal: task.goal, visibleState })
+      assert.deepEqual(body.questions.map((q) => [q.name, q.type]), [['goal_status', 'choice']])
+      return Response.json({ answers: [complete] })
+    },
+  })
+  assert.deepEqual(actions.map((a) => a.name), ['done'])
+  assert.match(actions[0].text, /Valen/)
+  assert(pendingPlan.aborted)
+})
+
+test('stale or oversized observations go straight to the planner', async () => {
+  const verifier = createGoalVerifier(loadConfig('/missing', {}))
+  const plan = async () => [{ name: 'wait', ms: 100 }]
+  for (const [fresh, visibleState] of [
+    [false, { title: 'Summit' }],
+    [true, { ocrRows: [['a'.repeat(4000)]] }],
+    [true, null],
+  ]) {
+    let checks = 0
+    const actions = await planWithGoalCheck({
+      verifier,
+      task: { goal: 'Set title', canVerifyGoal: () => fresh },
+      visibleState,
+      signal: new AbortController().signal,
+      plan,
+      send: async () => {
+        checks++
+        return Response.json({ answers: [complete] })
+      },
+    })
+    assert.deepEqual(actions, await plan())
+    assert.equal(checks, 0)
+  }
+})
+
+test('negative, uncertain, malformed and failed decisions leave the planner in charge', async () => {
+  const verifier = createGoalVerifier(loadConfig('/missing', {}))
+  const planned = [{ name: 'click', target: 'title' }]
+  for (const reply of [
+    Response.json({ answers: [{ ...complete, choice: 'incomplete' }] }),
+    Response.json({ answers: [{ ...complete, choice: 'unknown' }] }),
+    Response.json({ answers: [{ ...complete, probabilities: [{ value: 'complete', probability: 0.94 }] }] }),
+    Response.json({ answers: [{ ...complete, probabilities: { complete: 0.98 } }] }),
+    Response.json({ answers: [{ ...complete, probabilities: [{ value: 'complete', probability: 2 }] }] }),
+    Response.json({ answers: [{ ...complete, name: 'another_question' }] }),
+    new Response('', { status: 429 }),
+  ]) {
+    let checks = 0
+    const actions = await planWithGoalCheck({
+      verifier,
+      task: { goal: 'Use Sunset and set title', canVerifyGoal: () => true },
+      visibleState: { theme: 'dusk', title: 'Above it all' },
+      signal: new AbortController().signal,
+      plan: () => new Promise((resolve) => setImmediate(resolve, planned)),
+      send: async () => {
+        checks++
+        return reply
+      },
+    })
+    assert.equal(checks, 1)
+    assert.deepEqual(actions, planned)
+  }
+})
+
+test('superseding a task discards a late Valen verdict and a late planner result', async () => {
+  const verifier = createGoalVerifier(loadConfig('/missing', {}))
+  const controller = new AbortController()
+  let checkSignal, finishCheck, planSignal, finishPlan
+  const pending = planWithGoalCheck({
+    verifier,
+    task: { goal: 'Set title', canVerifyGoal: () => true },
+    visibleState: { title: 'Summit' },
+    signal: controller.signal,
+    plan: (signal) => {
+      planSignal = signal
+      return new Promise((resolve) => { finishPlan = resolve })
+    },
+    send: (_url, { signal }) => {
+      checkSignal = signal
+      return new Promise((resolve) => { finishCheck = resolve })
+    },
+  })
+  controller.abort()
+  assert(checkSignal.aborted && planSignal.aborted)
+  finishCheck(Response.json({ answers: [complete] }))
+  finishPlan([{ name: 'click', target: 'title' }])
+  await assert.rejects(pending, { name: 'AbortError' })
+})
+
+test('Valen-Decision config is keyless by default, trims /v1/decisions URLs, and isolates secrets', () => {
+  const cfg = loadConfig('/missing', {})
+  assert.equal(selectModel(cfg, 'valen').model, 'valen-2b')
+  assert.equal(selectModel(cfg, 'valen').valenKey, '')
+  assert.equal(selectModel(cfg, 'valen').valenUrl.href, 'https://api.valen-team.workers.dev/v1/decisions')
+  assert.equal(modelMenu(cfg).valen.endpoint, 'https://api.valen-team.workers.dev')
+
+  const custom = loadConfig('/missing', {
+    VALEN_API_URL: '  http://127.0.0.1:8080/v1/decisions/  ',
+    VALEN_MODEL: 'valen-0.8b',
+    VALEN_API_KEY: 'valen-secret',
+  })
+  assert.equal(selectModel(custom, 'valen').model, 'valen-0.8b')
+  assert.equal(selectModel(custom, 'valen').valenKey, 'valen-secret')
+  assert.equal(selectModel(custom, 'valen').valenUrl.href, 'http://127.0.0.1:8080/v1/decisions')
+  assert.doesNotMatch(JSON.stringify(modelMenu(custom)), /valen-secret/)
+})
+
+test('planValen runs full 2-round Session flow (click + post-action verification) without repeating clicks', async () => {
+  const provider = selectModel(loadConfig('/missing', {}), 'valen')
+  const performed = []
+  const states = []
+  let round = 0
+  let frameHash = 'before-click'
+
+  const session = new Session(
+    {
+      async plan(task, signal) {
+        round++
+        task.observe({ hash: frameHash })
+        return planValen(provider, task, IMAGE, signal, async (_url, init) => {
+          const body = JSON.parse(init.body)
+          if (round === 1) {
+            assert.equal(body.questions.length, 3)
+            return {
+              ok: true,
+              json: async () => ({
+                model: 'valen-2b',
+                answers: [
+                  { name: 'target', type: 'bbox', bbox: [0.88, 0.04, 0.94, 0.1], point: [0.91, 0.07], confidence: 0.94 },
+                  { name: 'intent', type: 'choice', choice: 'click', probabilities: { click: 0.95 } },
+                  { name: 'risky', type: 'predicate', probability: 0.08 },
+                ],
+                usage: { input_tokens: 420, output_tokens: 0 },
+              }),
+            }
+          }
+          assert.equal(body.questions.length, 1)
+          assert.equal(body.questions[0].name, 'completed')
+          return {
+            ok: true,
+            json: async () => ({
+              model: 'valen-2b',
+              answers: [{ name: 'completed', type: 'predicate', probability: 0.96 }],
+            }),
+          }
+        })
+      },
+      async perform(a) {
+        performed.push(a)
+        frameHash = 'after-click'
+      },
+    },
+    (s) => states.push(s),
+  )
+  session.config = { ...session.config, desktop: true, mode: 'vision', modelSlot: 'valen', fastClicks: true }
+
+  await session.submit('Click the settings gear')
+  assert.equal(round, 2)
+  assert.equal(performed.length, 1)
+  assert.equal(performed[0].name, 'click')
+  assert.equal(performed[0].x, 910)
+  assert.equal(performed[0].y, 70)
+  assert.equal(states.at(-1).phase, 'done')
+})
+
+test('planValen fails closed on high/missing risk, malformed boxes, and unknown intent', async () => {
+  const provider = selectModel(loadConfig('/missing', {}), 'valen')
+  const signal = new AbortController().signal
+
+  const highRisk = await planValen(provider, { goal: 'Click Delete', config: { desktop: true } }, IMAGE, signal, async () => ({
+    ok: true,
+    json: async () => ({
+      answers: [
+        { name: 'target', type: 'bbox', bbox: [0.4, 0.5, 0.6, 0.56], point: [0.5, 0.53], confidence: 0.91 },
+        { name: 'intent', type: 'choice', choice: 'click' },
+        { name: 'risky', type: 'predicate', probability: 0.96 },
+      ],
+    }),
+  }))
+  assert.equal(highRisk[0].review, 'Valen · Risk 96%')
+  assert.equal(needsReview(highRisk[0], { desktop: true, fastClicks: true }), true)
+
+  // Missing risk probability must fail closed (require review) even when fastClicks is on.
+  const missingRisk = await planValen(provider, { goal: 'Click Save', config: { desktop: true } }, IMAGE, signal, async () => ({
+    ok: true,
+    json: async () => ({
+      answers: [
+        { name: 'target', type: 'bbox', bbox: [0.4, 0.5, 0.6, 0.56], point: [0.5, 0.53], confidence: 0.91 },
+        { name: 'intent', type: 'choice', choice: 'click' },
+      ],
+    }),
+  }))
+  assert.equal(missingRisk[0].review, 'Valen · Risk unknown')
+  assert.equal(needsReview(missingRisk[0], { desktop: true, fastClicks: true }), true)
+
+  // Out-of-range pixel bbox (> 1) and inverted bbox must fail closed instead of clamping to an edge.
+  for (const badBox of [
+    { bbox: [400, 500, 600, 560], point: [500, 530] },
+    { bbox: [0.6, 0.5, 0.4, 0.56], point: [0.5, 0.53] },
+    { bbox: [0, 0, NaN, 1], point: [0.5, 0.5] },
+  ]) {
+    const out = await planValen(provider, { goal: 'Click button', config: { desktop: true } }, IMAGE, signal, async () => ({
+      ok: true,
+      json: async () => ({
+        answers: [
+          { name: 'target', type: 'bbox', ...badBox, confidence: 0.95 },
+          { name: 'intent', type: 'choice', choice: 'click' },
+          { name: 'risky', type: 'predicate', probability: 0.1 },
+        ],
+      }),
+    }))
+    assert.deepEqual(out.map((a) => a.name), ['done'])
+  }
+
+  // Missing/unknown intent must fail closed rather than defaulting to click.
+  const badIntent = await planValen(provider, { goal: 'Do something', config: { desktop: true } }, IMAGE, signal, async () => ({
+    ok: true,
+    json: async () => ({
+      answers: [
+        { name: 'target', type: 'bbox', bbox: [0.2, 0.2, 0.4, 0.4], point: [0.3, 0.3], confidence: 0.9 },
+        { name: 'intent', type: 'choice', choice: 'unknown' },
+        { name: 'risky', type: 'predicate', probability: 0.1 },
+      ],
+    }),
+  }))
+  assert.deepEqual(badIntent.map((a) => a.name), ['done'])
+})
+
+test('planValen handles Chinese mark safeguards and safe quoted type extraction', async () => {
+  const provider = selectModel(loadConfig('/missing', {}), 'valen')
+  const signal = new AbortController().signal
+  const clickPayload = async () => ({
+    ok: true,
+    json: async () => ({
+      answers: [
+        { name: 'target', type: 'bbox', bbox: [0.2, 0.2, 0.4, 0.3], point: [0.3, 0.25], confidence: 0.92 },
+        { name: 'intent', type: 'choice', choice: 'click' },
+        { name: 'risky', type: 'predicate', probability: 0.05 },
+      ],
+    }),
+  })
+
+  // Chinese mark request must emit mark even if model returns intent=click.
+  const zhMark = await planValen(provider, { goal: '圈出收藏按钮', config: { desktop: true, guide: false } }, IMAGE, signal, clickPayload)
+  assert.equal(zhMark[0].name, 'mark')
+
+  // Must NOT match "enter" inside "center".
+  const centerClick = await planValen(provider, { goal: 'click center "Settings"', config: { desktop: true } }, IMAGE, signal, clickPayload)
+  assert.deepEqual(centerClick.map((a) => a.name), ['click'])
+
+  // Paired quotes extract apostrophe cleanly.
+  const clickType = await planValen(provider, { goal: 'click search then type "don\'t stop"', config: { desktop: true } }, IMAGE, signal, clickPayload)
+  assert.deepEqual(clickType.map((a) => a.name), ['click', 'type'])
+  assert.equal(clickType[1].text, "don't stop")
+
+  // Chinese quoted type works cleanly.
+  const zhType = await planValen(provider, { goal: '点搜索框并输入“日落山脊”', config: { desktop: true } }, IMAGE, signal, clickPayload)
+  assert.deepEqual(zhType.map((a) => a.name), ['click', 'type'])
+  assert.equal(zhType[1].text, '日落山脊')
+})
+
+test('askValen blocks redirects, cancels error bodies, and locateWithValen rejects invalid bboxes', async () => {
+  let seenRedirect
+  let cancelled = false
+  const errBody = new ReadableStream({
+    pull(c) {
+      c.enqueue(new Uint8Array(10))
+    },
+    cancel() {
+      cancelled = true
+    },
+  })
+  await assert.rejects(
+    askValen({
+      text: 'Status check',
+      questions: [{ name: 'ok', type: 'predicate', instructions: 'Is it ready?' }],
+      fetcher: async (_url, init) => {
+        seenRedirect = init.redirect
+        return new Response(errBody, { status: 502 })
+      },
+    }),
+    /HTTP 502/,
+  )
+  assert.equal(seenRedirect, 'error')
+  assert.equal(cancelled, true)
+
+  await assert.rejects(
+    askValen({
+      text: 'Status check',
+      questions: [{ name: 'ok', type: 'predicate', instructions: 'Is it ready?' }],
+      fetcher: async () => new Response('<html>bad gateway</html>', { status: 200 }),
+    }),
+    /invalid response/,
+  )
+
+  for (const bad of [
+    { bbox: [0.6, 0.2, 0.4, 0.5], point: [0.5, 0.3] },
+    { bbox: [0.2, 0.5, 0.4, 0.5], point: [0.3, 0.5] },
+    { bbox: [400, 200, 600, 400], point: [500, 300] },
+  ]) {
+    await assert.rejects(
+      locateWithValen({
+        image: IMAGE,
+        target: 'Save',
+        fetcher: async () => Response.json({ answers: [{ name: 'target', type: 'bbox', ...bad }] }),
+      }),
+      /bounding box/,
+    )
+  }
+})

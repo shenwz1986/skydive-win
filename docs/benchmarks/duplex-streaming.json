@@ -1,0 +1,146 @@
+{
+  "date": "2026-12-16",
+  "platform": "Linux x86_64, private Xvfb 1440x900, Chromium 159.0.8154.6, Electron source build, local streaming ASR",
+  "provider": "DeepSeek Flash, no thinking, early index off, scripted review of exact in-order targets only",
+  "before": "41af203f34cb220e8c84387e4596120629965004",
+  "after": "Development build with rolling lookups, acoustic holds and streamed feedback, including local changes to Dual decision routing.",
+  "notes": [
+    "Only before and after Single runs are used in the comparison, three trials per task. Pilot runs precede integration, verify runs include the final panel hint and preview cap. Dual uses planner review without a separate fast decision model.",
+    "Each before run reached done with three verified trusted clicks but failed the Single policy check because an unused visual reviewer ran. Keep these failures visible. Browser timings use the same event definitions in both versions.",
+    "Event times are in ms relative to last voiced PCM. Negative means before speech ended. taskMs = verified3 - firstVoice. Approval durations are included. Cold start is excluded.",
+    "Gate and output checks below are separate experiments. They do not measure real cancellation latency or speed against any other product."
+  ],
+  "fields": [
+    "run",
+    "brain",
+    "stage",
+    "outcome",
+    "verifiedClicks",
+    "firstVoice",
+    "firstClick",
+    "secondProposal",
+    "secondClick",
+    "thirdClick",
+    "verified3",
+    "requests",
+    "visualReviews",
+    "lookupLeadMs",
+    "rollingMatches",
+    "approvalWaitMs"
+  ],
+  "rows": [
+    ["after-settings1-dual","dual","passed","done",3,-3860,-1066,131,257,1271,1296,6,3,[474,627],1,[40,24,34]],
+    ["after-settings1","single","passed","done",3,-3860,-1293,144,271,1385,1402,3,0,[463,613],1,[23,26,25]],
+    ["after-settings2","single","passed","done",3,-3849,-508,615,742,1478,1495,5,0,[464,543],0,[32,22,26]],
+    ["after-settings3","single","passed","done",3,-3860,-520,781,914,1836,1861,4,0,[459,553],0,[33,30,30]],
+    ["after-todos1-dual","dual","passed","done",3,-4350,-1660,92,526,2599,2614,6,3,[462,460],1,[20,24,24]],
+    ["after-todos1","single","passed","done",3,-4350,-1607,97,227,1219,1232,3,0,[469,458],1,[31,26,18]],
+    ["after-todos2","single","passed","done",3,-4351,-1316,2,123,1074,1097,3,0,[474,463],1,[30,17,26]],
+    ["after-todos3","single","passed","done",3,-4350,-1328,-25,98,1363,1390,3,0,[461,457],1,[34,23,18]],
+    ["before-settings1","single","checked","done",3,-3868,-23,3354,3489,5183,5202,5,1,[],0,[31,32,20]],
+    ["before-settings2","single","checked","done",3,-3860,-870,797,942,1764,1781,4,1,[],0,[28,26,31]],
+    ["before-settings3","single","checked","done",3,-3860,-582,1046,1178,2481,2496,5,1,[],0,[29,22,29]],
+    ["before-todos1","single","checked","done",3,-4351,-1605,420,555,1464,1479,4,1,[],0,[37,32,33]],
+    ["before-todos2","single","checked","done",3,-4367,-1538,420,552,1415,1445,4,1,[],0,[37,30,18]],
+    ["before-todos3","single","checked","done",3,-4363,-1519,714,840,2090,2117,4,1,[],0,[22,26,30]],
+    ["pilot-settings1","single","passed","done",3,-3859,-1107,364,493,1892,1917,3,0,[456,628],1,[18,25,15]],
+    ["pilot-todos1","single","passed","done",3,-4350,-1384,422,557,2033,2055,3,0,[469,460],1,[30,30,22]],
+    ["verify-settings1","single","passed","done",3,-3860,-796,1127,1264,2005,2030,4,0,[463,596],1,[37,28,32]],
+    ["verify-todos1","single","passed","done",3,-4350,-1501,84,219,1337,1362,3,0,[459,460],1,[30,31,22]]
+  ],
+  "acoustic": {
+    "method": "Three flite voices and local ASR. Virtual clock from the first audible 10ms block. Old click approved at +250ms. Mock actuator and classifier. Unknown speech pauses.",
+    "fields": [
+      "voice",
+      "command",
+      "holdMs",
+      "firstPartialMs",
+      "transcript"
+    ],
+    "rows": [
+      [
+        "rms",
+        "Stop",
+        40,
+        770,
+        "Stop"
+      ],
+      [
+        "rms",
+        "Pause",
+        50,
+        970,
+        "Plause"
+      ],
+      [
+        "rms",
+        "Cancel",
+        90,
+        780,
+        "Cancel"
+      ],
+      [
+        "slt",
+        "Stop",
+        40,
+        760,
+        "Stop"
+      ],
+      [
+        "slt",
+        "Pause",
+        200,
+        1100,
+        "Pause"
+      ],
+      [
+        "slt",
+        "Cancel",
+        50,
+        930,
+        "Cancel"
+      ],
+      [
+        "awb",
+        "Stop",
+        50,
+        740,
+        "Stop"
+      ],
+      [
+        "awb",
+        "Pause",
+        40,
+        1090,
+        "Pos"
+      ],
+      [
+        "awb",
+        "Cancel",
+        70,
+        900,
+        "Cancel"
+      ]
+    ],
+    "staleInputsWithoutGate": 9,
+    "staleInputsWithGate": 0
+  },
+  "stream": {
+    "method": "Live DeepSeek, synthetic image with two squares, preview callback times in ms from request start. No desktop input.",
+    "events": [
+      [
+        "mark",
+        559
+      ],
+      [
+        "mark",
+        623
+      ],
+      [
+        "clearPreview",
+        655
+      ]
+    ],
+    "completed": 655
+  }
+}

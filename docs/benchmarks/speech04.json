@@ -1,0 +1,149 @@
+{
+  "sampleRate": 16000,
+  "frameMs": 20,
+  "appendedSilenceMs": 2000,
+  "initialization": [
+    {
+      "speed": "normal",
+      "initMs": 3728,
+      "silenceMs": 550
+    },
+    {
+      "speed": "fast",
+      "initMs": 3351,
+      "silenceMs": 400
+    }
+  ],
+  "files": [
+    {
+      "file": "single.wav",
+      "sourceSamples": 109064,
+      "normal": {
+        "finals": [
+          {
+            "text": "把海报底色换成奶油黄， 日期改到八月二十四日， 把贴纸贴到唱片上",
+            "pcmSamples": 125440,
+            "pcmMs": 7840
+          }
+        ],
+        "pending": ""
+      },
+      "fast": {
+        "finals": [
+          {
+            "text": "把海报底色换成奶油黄， 日期改到八月二十四日， 把贴纸贴到唱片上",
+            "pcmSamples": 125440,
+            "pcmMs": 7840
+          }
+        ],
+        "pending": ""
+      },
+      "matched": true,
+      "firstEndpointSavedPcmMs": 0
+    },
+    {
+      "file": "m5.wav",
+      "sourceSamples": 17750,
+      "normal": {
+        "finals": [
+          {
+            "text": "让贝丝进来",
+            "pcmSamples": 38400,
+            "pcmMs": 2400
+          }
+        ],
+        "pending": ""
+      },
+      "fast": {
+        "finals": [
+          {
+            "text": "让贝丝进来",
+            "pcmSamples": 38400,
+            "pcmMs": 2400
+          }
+        ],
+        "pending": ""
+      },
+      "matched": true,
+      "firstEndpointSavedPcmMs": 0
+    },
+    {
+      "file": "m8.wav",
+      "sourceSamples": 19797,
+      "normal": {
+        "finals": [
+          {
+            "text": "加一点架子鼓",
+            "pcmSamples": 38400,
+            "pcmMs": 2400
+          }
+        ],
+        "pending": ""
+      },
+      "fast": {
+        "finals": [
+          {
+            "text": "加一点架子鼓",
+            "pcmSamples": 35840,
+            "pcmMs": 2240
+          }
+        ],
+        "pending": ""
+      },
+      "matched": true,
+      "firstEndpointSavedPcmMs": 160
+    },
+    {
+      "file": "s1.wav",
+      "sourceSamples": 49458,
+      "normal": {
+        "finals": [
+          {
+            "text": "帮我选两个连坐， 越靠前越好",
+            "pcmSamples": 66560,
+            "pcmMs": 4160
+          }
+        ],
+        "pending": ""
+      },
+      "fast": {
+        "finals": [
+          {
+            "text": "帮我选两个连坐， 越靠前越好",
+            "pcmSamples": 64000,
+            "pcmMs": 4000
+          }
+        ],
+        "pending": ""
+      },
+      "matched": true,
+      "firstEndpointSavedPcmMs": 160
+    },
+    {
+      "file": "s5.wav",
+      "sourceSamples": 42626,
+      "normal": {
+        "finals": [
+          {
+            "text": "我们三个人坐第三排中间",
+            "pcmSamples": 64000,
+            "pcmMs": 4000
+          }
+        ],
+        "pending": ""
+      },
+      "fast": {
+        "finals": [
+          {
+            "text": "我们三个人坐第三排中间",
+            "pcmSamples": 61440,
+            "pcmMs": 3840
+          }
+        ],
+        "pending": ""
+      },
+      "matched": true,
+      "firstEndpointSavedPcmMs": 160
+    }
+  ]
+}

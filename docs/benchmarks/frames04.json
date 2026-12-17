@@ -1,0 +1,29 @@
+{
+  "electron": "45.7.0",
+  "frames": [
+    {
+      "label": "poster",
+      "width": 1120,
+      "height": 820,
+      "normal": 129578,
+      "fast": 89657
+    },
+    {
+      "label": "connection",
+      "width": 1120,
+      "height": 820,
+      "normal": 134358,
+      "fast": 88742
+    },
+    {
+      "label": "start",
+      "width": 1120,
+      "height": 820,
+      "normal": 127916,
+      "fast": 80355
+    }
+  ],
+  "totalNormal": 391852,
+  "totalFast": 258754,
+  "percentSaved": 34
+}

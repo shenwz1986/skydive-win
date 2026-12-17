@@ -1,0 +1,125 @@
+# Desktop packages
+
+## Install Open Skydive 0.5.0
+
+Download the installer and its matching checksum from [the 0.5.0 release](https://github.com/Valen-Team/open-skydive/releases/tag/v0.5.0). The desktop packages bundle Electron, the native input driver and the speech recognition runtime. Launch the app and choose **Open practice canvas** for typed offline exercises. You can start without an API key, microphone, speech model or separate Node.js installation.
+
+| System | Download | Install and launch |
+| --- | --- | --- |
+| Apple silicon Mac | `Open-Skydive-0.5.0-mac-arm64.dmg` or `Open-Skydive-0.5.0-mac-arm64.pkg` | Use the DMG for the [first launch steps](#macos-first-launch). The unsigned PKG is an alternative for managed or test installations. |
+| Windows x64 | `Open-Skydive-0.5.0-windows-x64.exe` | Run under your own account. Launch from **Start → Open Skydive**. The installer writes to `%LOCALAPPDATA%\Programs\Open Skydive`. Uninstall through **Installed apps** or the Start menu shortcut. Windows SmartScreen may flag the unsigned installer. |
+| Debian or Ubuntu x64 | `open-skydive_0.5.0_amd64.deb` | Open with your package manager, or run `sudo apt install ./open-skydive_0.5.0_amd64.deb` from the download directory. Launch from the applications menu or run `open-skydive`. |
+| Linux x64, portable | `open-skydive-linux-x64.tar.gz` | [Extract and launch](#portable-linux) as your regular desktop user. Use the archive and checksum from the same release. |
+
+**Verify the download** in the download directory. Stop if the digest differs. A checksum detects a corrupted or mismatched file.
+
+- On macOS, run `shasum -a 256 -c Open-Skydive-0.5.0-mac-arm64.dmg.sha256`. For the package installer, use its `.pkg.sha256` file.
+- In Windows PowerShell, compare the hash from `Get-FileHash .\Open-Skydive-0.5.0-windows-x64.exe -Algorithm SHA256` with the first field from `Get-Content .\Open-Skydive-0.5.0-windows-x64.exe.sha256`.
+- On Linux, run `sha256sum -c open-skydive_0.5.0_amd64.deb.sha256` or use the portable command below.
+
+<a id="macos-first-launch"></a>
+
+### macOS first launch · macOS 首次打开
+
+The Mac app has an ad hoc signature and has not been notarized by Apple. Open the DMG, drag **Open Skydive** into **Applications**, then try opening it from **Applications**. If Gatekeeper blocks it and you have verified the download from this project's release, go to **System Settings → Privacy & Security → Open Anyway** and confirm. This applies to Open Skydive. On Macs without that option, use the [browser practice canvas](https://valen-team.github.io/open-skydive/demo/) or ask your administrator. [Apple's instructions](https://support.apple.com/en-us/102445)
+
+Mac 应用只有临时签名，未经 Apple 公证。打开 DMG，把 **Open Skydive** 拖入「应用程序」，再从「应用程序」打开。若系统拦截，确认文件来自本项目 Release 且校验和一致后，前往 **系统设置 → 隐私与安全性 → 仍要打开**，确认对这个应用放行。若系统未提供该选项，可以使用[在线练习画布](https://valen-team.github.io/open-skydive/demo/)，或联系管理员。[Apple 操作说明](https://support.apple.com/zh-cn/102445)
+
+After launch, follow [your first session](getting-started.md) or the [Chinese guide](getting-started.zh-CN.md) for offline speech, model connections and your first desktop action.
+
+### Installer checks
+
+The [installer workflow](../.github/workflows/installers.yml) checks package hashes, launches the app from the Mac DMG and installed PKG, installs and uninstalls the Windows EXE, and checks the Debian package on Ubuntu with Chromium sandboxing enabled. It also exercises the portable Linux app in an isolated X11 session. The workflow uses the practice canvas to verify first launch and command handling. Native desktop control and normal macOS Gatekeeper approval are outside these checks.
+
+## Portable Linux
+
+Use a glibc-based x64 desktop with the Electron system libraries and working Chromium sandbox support. In a fresh directory containing both downloads, run the following commands in order.
+
+```sh
+sha256sum -c open-skydive-linux-x64.tar.gz.sha256
+tar -xzf open-skydive-linux-x64.tar.gz
+cd open-skydive-linux-x64
+./open-skydive
+```
+
+Keep the extracted files together. If your distribution blocks the user-namespace sandbox, install the DEB on Debian or Ubuntu. The DEB sets up Chromium’s sandbox helper for those systems. The portable archive leaves system permissions to your distribution.
+
+## Desktop features
+
+- **Linux input** requires X11, libX11 and libXtst. Use the canvas on Wayland. Linux input has been exercised on an isolated X11 display.
+- **Mac input** requires Accessibility permission. Screen capture needs Screen Recording access. Only grant microphone access if using speech.
+- **Windows input** has automated tests with simulated events. Treat live desktop control on Mac and Windows as experimental. Start in **Guide only** with a test document.
+- **Optional local OCR** requires Tesseract on the application's PATH and the corresponding language data. For English and Simplified Chinese, install both language packs and set `SKYDIVE_OCR_LANG=eng+chi_sim` before launch.
+- **Remote models** are optional. The 0.5.0 app opens with a DeepSeek Vision key field and a choice of Single or Dual. For other providers, use **More settings → Model connection**. From the practice canvas, choose **Settings → Model connection**. When available, system encryption can remember the key. For launch-time variables see [the configuration example](../.env.example). Remove any saved connection in the app before uninstalling if you want to clear it. The Windows uninstaller leaves user data and downloaded speech files in place.
+
+## Optional speech pack
+
+Leave desktop control, then choose **Settings → Download speech pack**. The installer downloads the English and Mandarin model (about 134 MB) directly from GitHub by default. It checks the pinned SHA-256 before extracting the archive. Linux requires `tar` and `bzip2`. On Windows the installer prefers the system `tar.exe`.
+
+If GitHub is slow, set one of these environment variables before launching the app. Source builds also read them from the project’s `.env` file.
+
+- `SKYDIVE_GITHUB_MIRRORS=auto` probes GitHub and the [built-in third-party mirrors](../tools/voice-download.mjs) in parallel when you start the download. The mirrors receive your IP address and the public model URL. GitHub is preferred at 1 MiB/s or faster. Otherwise the installer tries the fastest responding mirror first. A failed download or checksum mismatch moves to the next available source.
+- `SKYDIVE_GITHUB_MIRRORS` also accepts a comma-separated list of trusted HTTPS prefixes instead of the built-in list.
+- `SKYDIVE_VOICE_URL` sets a single HTTPS archive URL and takes precedence over mirror selection.
+
+You can also use a launcher under the same account that runs Open Skydive. Restart the app after installing from a launcher.
+
+| System | Command or shortcut |
+| --- | --- |
+| macOS | In Terminal, run `"/Applications/Open Skydive.app/Contents/Resources/install-voice.command"` |
+| Windows | **Start → Open Skydive → Install offline speech** or run `"%LOCALAPPDATA%\Programs\Open Skydive\install-voice.cmd"` in Command Prompt |
+| Debian package | `/opt/open-skydive/install-voice` |
+| Portable Linux | `./install-voice` inside the extracted directory |
+
+To transfer a model offline, pass the path of the original `.tar.bz2` archive as the first argument to the launcher. The [model name and checksum](../desktop/speech.mjs) must match the bundled version. The default model directory is inside `.cache/open-skydive` in your home folder. To use an existing extracted model, set `SKYDIVE_ASR_DIR` to its directory before launch. Unset this override to use the in-app downloader.
+
+## Build from source
+
+Use a clean checkout, Node.js 22.12 or newer, npm with optional dependencies enabled, and a temporary filesystem that permits execution. From the project root, run `npm ci` and `npm test`. For each installer, place the matching [official Electron 45.7.0 ZIP](https://github.com/electron/electron/releases/tag/v45.7.0) in the checkout or pass an absolute path. Leave the ZIP compressed.
+
+The public package excludes `tools/internal-decisions.mjs`, test profiles and project `.env` files. To use Jev with the current source build of the app, start it with `SKYDIVE_DUAL_DECIDER=jev` and a personal `TYPESAFE_API_KEY` or `JEV_API_KEY`. Use `SKYDIVE_GOAL_DECIDER=jev` separately for OCR verification. Both use [TypeSafe System One](https://docs.typesafe.ai/introduction/quickstart) directly. The installed app never uses the planner's proxy token for Jev. Do not embed a key in a package.
+
+The [installer script](../tools/build-installers.mjs) checks host tools, application files, native dependency versions and the ZIP digest pinned by the installed Electron package. Append `--check` after the ZIP to run these checks alone. Completed packages and matching SHA-256 files appear under `out/`.
+
+### Apple silicon Mac
+
+Use macOS with `ditto`, `plutil`, `codesign` and `pkgbuild`. The builder verifies the app's ad hoc signature and writes the PKG first. It then tries to create and verify a DMG with `hdiutil`. If that step fails, the PKG remains available. Set `SKYDIVE_SKIP_DMG=1` to skip the disk image.
+
+```sh
+npm run package:installer -- darwin-arm64 electron-v45.7.0-darwin-arm64.zip --check
+npm run package:installer -- darwin-arm64 electron-v45.7.0-darwin-arm64.zip
+```
+
+### Windows x64 from Linux
+
+Use Linux with `unzip` and NSIS (`makensis`). Keep the host's dependencies intact. Install the Windows packages into a separate directory using an npm version that supports `--os` and `--cpu`. The override points at the directory containing `@koromix/koffi-win32-x64` and `sherpa-onnx-win-x64`.
+
+```sh
+win_build=$(mktemp -d)
+cp package.json package-lock.json "$win_build/"
+npm ci --prefix "$win_build" --ignore-scripts --include=optional --os=win32 --cpu=x64
+SKYDIVE_NATIVE_MODULES="$win_build/node_modules" npm run package:installer -- win32-x64 electron-v45.7.0-win32-x64.zip --check
+SKYDIVE_NATIVE_MODULES="$win_build/node_modules" npm run package:installer -- win32-x64 electron-v45.7.0-win32-x64.zip
+```
+
+The cross-build checks files and produces an NSIS installer. Test installation, launch, input, speech and uninstall on Windows before relying on this build.
+
+### Linux x64
+
+Use a glibc host with `unzip` and `dpkg-deb` for the Debian package. For the portable archive, use GNU tar, gzip and the installed Linux Electron distribution.
+
+```sh
+npm run package:installer -- linux-x64 electron-v45.7.0-linux-x64.zip --check
+npm run package:installer -- linux-x64 electron-v45.7.0-linux-x64.zip
+npx install-electron
+npm run package:linux
+(cd out && sha256sum -c open-skydive-linux-x64.tar.gz.sha256)
+```
+
+The portable builder checks the installed Electron version against the manifest and lockfile. It normalizes archive ordering, timestamps and ownership. It also exercises the speech launcher against a temporary model directory without downloading a model.
+
+### What goes into a package
+
+All four builds use the [same file list](../tools/stage-app.mjs). Update it when adding runtime files. Dependencies include Koffi, Sherpa ONNX and the target's native bindings. Third-party license texts include the [Apache license](../tools/licenses/Apache-2.0.txt) and [ONNX Runtime notice](licenses/onnxruntime.txt). Build from trusted, clean dependencies. Version checks alone cannot detect modified installed binaries.
+
+The list excludes project environment files, profiles, recordings, tests and speech models. Keep credentials outside the checkout and distribute only the intended artifacts and checksum files. Mac and Linux builders load the native dependencies using the staged Electron executable. Test the extracted or installed app away from the checkout. Follow the [isolated display checks](testing.md) for tests that move the pointer or send keystrokes.

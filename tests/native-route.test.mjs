@@ -1,0 +1,343 @@
+import assert from 'node:assert/strict'
+import { devNull } from 'node:os'
+import test from 'node:test'
+import { setImmediate as tick } from 'node:timers/promises'
+import { loadConfig, selectModel } from '../desktop/config.mjs'
+import { executionSettings, nativePlanner, visualReviewer } from '../desktop/native-route.mjs'
+import { needsReview } from '../src/actions.mjs'
+import { canCountdown } from '../src/session.mjs'
+
+const config = loadConfig(devNull, {
+  DEEPSEEK_API_KEY: 'key-deepseek',
+  BASE_URL: 'https://proxy.invalid',
+  AUTH_TOKEN: 'key-proxy',
+  SKYDIVE_MODEL: 'image-a',
+  SKYDIVE_ALTERNATE_MODEL: 'image-b',
+  ANTHROPIC_API_KEY: 'key-anthropic',
+  CHAT_BASE_URL: 'https://chat.invalid',
+  CHAT_API_KEY: 'key-chat',
+  VALEN_API_URL: 'https://valen.invalid',
+  VALEN_API_KEY: 'key-valen',
+})
+const desktop = { mode: 'vision', desktop: true }
+const task = { goal: 'Click Settings', history: [], memory: [], rounds: 1, config: desktop }
+const image = 'data:image/jpeg;base64,QUJDRA=='
+const click = { name: 'click', x: 431, y: 729 }
+const mark = { ...click, name: 'mark' }
+const done = { name: 'done', text: 'Done' }
+const signal = new AbortController().signal
+
+test('autoApprove skips review for every desktop action and forces a single-brain session', () => {
+  const cfg = executionSettings({ ...desktop, brain: 'dual', autoApprove: true }, config)
+  assert.equal(cfg.autoApprove, true)
+  assert.equal(cfg.brain, 'single')
+  assert.equal(cfg.fastClicks, false)
+  assert.equal(cfg.countdown, false)
+  for (const a of [
+    click,
+    { name: 'type', text: 'hi' },
+    { name: 'key', key: 'enter' },
+    { name: 'drag', x: 1, y: 1, x2: 2, y2: 2 },
+    { name: 'doubleClick', x: 1, y: 1 },
+    { name: 'click', x: 1, y: 1, review: 'Check' },
+  ])
+    assert.equal(needsReview(a, cfg), false)
+  assert.equal(executionSettings({ ...desktop, autoApprove: true, guide: true }, config).autoApprove, false)
+  assert.equal(executionSettings({ ...desktop, autoApprove: false }, config).autoApprove, false)
+})
+
+test('realtime mode works without a screenshot model and fixes its own execution settings', () => {
+  const keyOnly = loadConfig(devNull, { SKYDIVE_REALTIME_API_KEY: 'realtime-key' })
+  const cfg = executionSettings({ mode: 'vision', desktop: true, realtime: true }, keyOnly)
+  assert.equal(cfg.realtime, true)
+  assert.equal(cfg.autoApprove, true)
+  assert.equal(cfg.modelSlot, 'realtime')
+  assert.equal(cfg.brain, 'single')
+  assert.equal(cfg.continuous, false)
+  assert.equal(cfg.incremental, false)
+  assert.equal(cfg.prelocate, false)
+  assert.equal(cfg.verifyGoal, false)
+  assert.equal(needsReview(click, cfg), false)
+  assert.throws(
+    () => executionSettings({ mode: 'vision', desktop: true, realtime: true }, loadConfig(devNull, {})),
+    /未配置豆包语音 API Key/,
+  )
+})
+
+test('native vision starts in fast Single and both continuous modes require manual desktop approval', () => {
+  for (const brain of [undefined, 'dual']) {
+    const cfg = executionSettings({ ...desktop, brain, fastClicks: true, countdown: true }, config)
+    assert.equal(cfg.modelSlot, 'deepseek')
+    assert.equal(cfg.brain, brain ?? 'single')
+    assert.equal(cfg.speed, 'fast')
+    assert(cfg.incremental && cfg.continuous)
+    assert(!cfg.prelocate && !cfg.localOcr && !cfg.verifyGoal)
+    assert(needsReview(click, cfg))
+    assert(!canCountdown(click, cfg))
+  }
+})
+
+test('Dual cannot bypass review even with early execution disabled or legacy fast-click options', () => {
+  for (const change of [
+    { continuous: false },
+    { incremental: false },
+    { instructions: 'Use French' },
+    { speed: 'normal' },
+  ]) {
+    const cfg = executionSettings(
+      { ...desktop, brain: 'dual', fastClicks: true, countdown: true, prelocate: true, ...change },
+      config,
+    )
+    assert(!cfg.continuous && !cfg.prelocate && !cfg.fastClicks && !cfg.countdown)
+    assert(needsReview(click, cfg))
+    assert(!canCountdown(click, cfg))
+  }
+})
+
+test('advance capture needs explicit consent on a supported DeepSeek desktop', () => {
+  const options = { ...desktop, prelocate: true, region: { x: 5, y: 6 } }
+  assert(executionSettings(options, config).prelocate)
+  assert(executionSettings({ ...options, brain: 'dual' }, config).prelocate)
+  for (const change of [{ guide: true }, { modelSlot: 'chat' }, { desktop: false }, { mode: 'local' }]) {
+    const cfg = executionSettings({ ...options, ...change }, config)
+    assert(!cfg.prelocate)
+    if (!cfg.desktop) assert.equal(cfg.region, null)
+  }
+})
+
+test('missing keys never select a hosted endpoint, and text-only or local profiles cannot become native', () => {
+  const empty = loadConfig(devNull, {})
+  assert.throws(() => executionSettings(desktop, empty), /未配置/)
+  assert.equal(executionSettings({ ...desktop, modelSlot: 'valen' }, empty).modelSlot, 'valen')
+  assert.throws(() => executionSettings({ ...desktop, modelSlot: 'primary' }, empty), /未配置/)
+  assert.throws(() => executionSettings({ ...desktop, mode: 'live' }, config), /未知/)
+  assert.throws(() => executionSettings({ ...desktop, brain: 'unknown' }, config), /未知/)
+  assert.throws(() => nativePlanner('unknown', config), /原生视觉/)
+  assert.throws(() => nativePlanner('chat', null), /原生视觉/)
+  const text = loadConfig(devNull, { BASE_URL: 'https://text.invalid', AUTH_TOKEN: 'key-text' })
+  assert.throws(() => nativePlanner('primary', selectModel(text)), /原生视觉/)
+  const legacy = { ...desktop, brain: 'dual', modelSlot: 'primary', verifyGoal: true, incremental: true }
+  const cfg = executionSettings(legacy, text, true)
+  assert.equal(cfg.brain, 'single')
+  assert(cfg.localOcr && cfg.verifyGoal && !cfg.incremental && !cfg.continuous)
+  const local = executionSettings({ ...legacy, mode: 'local' }, empty)
+  assert.equal(local.brain, 'single')
+  assert(!local.incremental && !local.continuous && !local.verifyGoal)
+})
+
+test('every native planner sends an image to only the selected endpoint with its own credential', async (t) => {
+  const requests = []
+  t.mock.method(globalThis, 'fetch', async (url, request) => {
+    const { pathname } = new URL(url)
+    const headers = new Headers(request.headers)
+    requests.push({ url: String(url), headers, body: JSON.parse(request.body) })
+    const text = JSON.stringify({ actions: [done] })
+    if (pathname === '/v1/responses')
+      return Response.json({
+        status: 'completed',
+        output: [{ type: 'message', content: [{ type: 'output_text', text }] }],
+      })
+    if (pathname === '/v1/messages') return Response.json({ content: [{ type: 'text', text }] })
+    if (pathname === '/v1/decisions') return Response.json({ answers: [] })
+    return Response.json({ choices: [{ finish_reason: 'stop', message: { content: text } }] })
+  })
+  for (const [slot, url, credential] of [
+    ['primary', 'https://proxy.invalid/v1/responses', 'key-proxy'],
+    ['alternate', 'https://proxy.invalid/v1/responses', 'key-proxy'],
+    ['deepseek', 'https://api.deepseek.com/chat/completions', 'key-deepseek'],
+    ['chat', 'https://chat.invalid/v1/chat/completions', 'key-chat'],
+    ['anthropic', 'https://api.anthropic.com/v1/messages', 'key-anthropic'],
+    ['valen', 'https://valen.invalid/v1/decisions', 'key-valen'],
+  ]) {
+    for (const brain of ['single', 'dual']) {
+      const cfg = executionSettings({ ...desktop, modelSlot: slot, brain }, config)
+      assert.equal(cfg.brain, brain)
+      assert.equal(cfg.modelSlot, slot)
+      assert(cfg.incremental && cfg.continuous && !cfg.localOcr)
+      const provider = selectModel(config, cfg.modelSlot)
+      const run = nativePlanner(cfg.modelSlot, provider)
+      const [result] = await run({ ...task, config: cfg, onStreamAction() {} }, image, signal)
+      assert.equal(result.name, 'done')
+      assert.equal(requests.length, 1)
+      const sent = requests.pop()
+      assert.equal(sent.url, url)
+      assert.equal(sent.headers.get('authorization'), slot === 'anthropic' ? null : 'Bearer ' + credential)
+      assert.equal(sent.headers.get('x-api-key'), slot === 'anthropic' ? credential : null)
+      assert.equal(sent.body.model, provider.model)
+      assert.equal(sent.body.stream, slot !== 'valen' ? true : undefined)
+      assert.match(JSON.stringify(sent.body), /QUJDRA==/)
+      assert.doesNotMatch(JSON.stringify(sent.body), /key-(proxy|deepseek|anthropic|chat|valen)/)
+    }
+  }
+})
+
+test('a DeepSeek reviewer uses a buffered independent mark, without forwarding the proposed point', async (t) => {
+  let payload
+  t.mock.method(globalThis, 'fetch', async (_url, request) => {
+    payload = JSON.parse(request.body)
+    const content = JSON.stringify({ actions: [mark] })
+    return Response.json({ choices: [{ finish_reason: 'stop', message: { content } }] })
+  })
+  const planner = nativePlanner('deepseek', selectModel(config, 'deepseek'), () => ({ width: 1146, height: 553 }))
+  const check = visualReviewer(planner, { ...task, config: { ...desktop, brain: 'dual' } }, image, signal)
+  await check(click, signal)
+  assert.equal(payload.stream, undefined)
+  assert.equal(payload.thinking.type, 'disabled')
+  assert(payload.max_tokens < 256)
+  assert.match(payload.messages[0].content, /1146 pixels wide and 553 pixels tall/)
+  const [prompt, frame] = payload.messages.at(-1).content
+  assert.equal(frame.image_url.url, image)
+  assert.equal(JSON.parse(prompt.text).currentRequest, 'Mark Settings')
+  assert.doesNotMatch(prompt.text, /431|729/)
+})
+
+test('Chat uses the dimensions of each submitted screenshot and preserves the normalized response', async (t) => {
+  const frames = new Map([
+    [image, { width: 1146, height: 553 }],
+    ['data:image/jpeg;base64,AAAA', { width: 1196, height: 658 }],
+  ])
+  t.mock.method(globalThis, 'fetch', async (_url, request) => {
+    const { messages } = JSON.parse(request.body)
+    const [text, frame] = messages[1].content
+    const { width, height } = frames.get(frame.image_url.url)
+    assert.ok(messages[0].content.includes(`${width} pixels wide and ${height} pixels tall`))
+    assert.match(messages[0].content, /Do not return raw pixel coordinates/)
+    assert.equal(JSON.parse(text.text).userPreferences, 'Use English')
+    return Response.json({ choices: [{
+      finish_reason: 'stop', message: { content: JSON.stringify({ actions: [click] }) },
+    }] })
+  })
+  const planner = nativePlanner('chat', selectModel(config, 'chat'), (frame) => frames.get(frame))
+  for (const frame of frames.keys()) {
+    const request = { ...task, config: { ...desktop, instructions: 'Use English' } }
+    assert.deepEqual(await planner(request, frame, signal), [click])
+  }
+})
+
+test('an explicit step starts its independent visual read before the proposed click exists', async () => {
+  const response = Promise.withResolvers()
+  const calls = []
+  const timings = []
+  const source = { ...task, voice: true, history: [click], memory: ['private history'] }
+  const check = visualReviewer(
+    (read, frame) => {
+      calls.push({ read, frame })
+      return response.promise
+    },
+    source,
+    image,
+    signal,
+    (name) => timings.push(name),
+  )
+  assert.equal(calls.length, 1)
+  const [{ read, frame }] = calls
+  assert.equal(frame, image)
+  assert.equal(read.goal, 'Mark Settings')
+  assert(read.reviewing && read.config.guide && !read.voice && !read.config.incremental)
+  assert.deepEqual(read.history, [])
+  assert.deepEqual(read.memory, [])
+  assert.doesNotMatch(JSON.stringify(read), /431|729|private history/)
+  const verdict = check(click, signal)
+  response.resolve([mark, done])
+  assert.equal(await verdict, undefined)
+  assert.equal(calls.length, 1)
+  assert.deepEqual(timings, ['visualReviewer'])
+  assert.equal(source.goal, 'Click Settings')
+  assert.equal(source.config.guide, undefined)
+})
+
+test('deferred checks wait for a proposal and allow only one matching normalized mark', async () => {
+  for (const result of [[mark], [{ ...mark, x: click.x + 24, y: click.y - 18 }, done]]) {
+    let calls = 0
+    const check = visualReviewer(
+      async () => {
+        calls++
+        return result
+      },
+      task,
+      image,
+    )
+    assert.equal(calls, 0)
+    await check(click, signal)
+    assert.equal(calls, 1)
+  }
+  for (const result of [
+    [],
+    [done],
+    [click],
+    [mark, mark],
+    [mark, done, done],
+    [mark, click],
+    [{ ...mark, x: click.x - 25 }],
+    [{ ...mark, y: click.y + 19 }],
+    [{ ...mark, x: 431.1 }],
+  ]) {
+    const check = visualReviewer(async () => result, task, image)
+    await assert.rejects(check(click, signal), /定位不一致/)
+  }
+  const edge = visualReviewer(async () => [{ ...mark, x: 0 }], task, image)
+  await assert.rejects(edge({ ...click, x: -1 }, signal), /定位不一致/)
+})
+
+test('failed parallel reads never retry or disclose errors, and timeout vetoes even a late match', async (t) => {
+  let calls = 0
+  const check = visualReviewer(
+    async () => {
+      calls++
+      throw Error('private failure')
+    },
+    task,
+    image,
+    signal,
+  )
+  await tick()
+  await assert.rejects(check(click, signal), { message: '视觉核验未完成，已取消点击' })
+  assert.equal(calls, 1)
+  const timeout = new AbortController()
+  const deadline = t.mock.method(AbortSignal, 'timeout', () => timeout.signal)
+  const late = visualReviewer(
+    async () => {
+      timeout.abort()
+      return [mark]
+    },
+    task,
+    image,
+  )
+  await assert.rejects(late(click, signal), /核验未完成/)
+  assert.equal(deadline.mock.calls[0].arguments[0], 4500)
+})
+
+test('an aborted consumer cannot use an early or deferred response, even if the provider ignores abort', async () => {
+  for (const parallel of [false, true]) {
+    const controller = new AbortController()
+    const response = Promise.withResolvers()
+    let received
+    const check = visualReviewer(
+      (_task, _image, requestSignal) => {
+        received = requestSignal
+        return response.promise
+      },
+      task,
+      image,
+      parallel ? controller.signal : undefined,
+    )
+    const verdict = check(click, controller.signal)
+    controller.abort()
+    assert(received.aborted)
+    response.resolve([mark])
+    await assert.rejects(verdict, { name: 'AbortError' })
+  }
+  const cancelled = visualReviewer(async () => [mark], task, image, signal)
+  await assert.rejects(cancelled(click, AbortSignal.abort()), { name: 'AbortError' })
+})
+
+test('an independent reviewer can distinguish the latest correction from the original target', async () => {
+  const goal = { originalRequest: 'Choose Sky', revisions: ['Select Forest', 'Use Sunset instead'] }
+  const review = visualReviewer(async (request) => {
+    assert.equal(request.latestRevision, goal.revisions.at(-1))
+    assert.equal(request.reviewing, true)
+    assert.equal(request.onStreamAction, undefined)
+    return [mark]
+  }, { ...task, goal, onStreamAction() {} }, image)
+  await review(click, signal)
+})

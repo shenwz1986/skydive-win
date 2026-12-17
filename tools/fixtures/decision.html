@@ -1,0 +1,29 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>Decision Log</title>
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; style-src 'unsafe-inline'; object-src 'none'; base-uri 'none'; form-action 'none'">
+<style>
+*{box-sizing:border-box}body{margin:0;background:#fff;color:#152943;font:17px/1.4 "Inter",Arial,sans-serif}
+header{height:74px;background:#16365e;color:white;display:flex;align-items:center;justify-content:space-between;padding:0 26px}
+.brand{display:flex;align-items:center;gap:12px;font-size:20px;font-weight:700}
+.brand b{display:grid;place-items:center;width:33px;height:34px;border-radius:8px;color:#15365e;background:#b9d5ff}
+header span{font-size:15px;color:#e3ecfa}
+main{padding:14px 27px}h1{font-size:31px;letter-spacing:-1px;margin:0}
+.subtitle{color:#4a6179;margin:3px 0 10px}form{display:grid;gap:7px}
+label{display:grid;gap:5px;font-weight:600}
+input,textarea,button{font:inherit}
+input,textarea{width:100%;min-height:49px;border:1.5px solid #baccdf;border-radius:9px;padding:10px 14px;background:#f6f9ff;color:#152943}
+input:focus,textarea:focus{outline:2px solid #4774d6;outline-offset:1px}input::placeholder,textarea::placeholder{color:#526a86}
+button{text-align:center;border:0;border-radius:8px;background:#c9e0ff;color:#0b2141;padding:10px 25px;font-weight:700;justify-self:start;cursor:pointer;margin-top:3px}
+output{display:block;border:0;border-radius:10px;background:#edf8f3;padding:11px 14px;margin-top:8px;color:#164b37;font-weight:600}
+output:empty{display:none}
+</style></head>
+<body><header><div class="brand"><b>D</b> Decision Log</div><span>Local drafts</span></header>
+<main><h1>Procurement draft</h1><p class="subtitle">Record a supplier choice for review.</p>
+<form>
+<label>Preferred vendor<input name="vendor" placeholder="Enter vendor" required maxlength="35" autocomplete="off"></label>
+<label>Total in USD<input name="total" placeholder="Enter total" required maxlength="16" autocomplete="off"></label>
+<label>Decision rationale<textarea name="rationale" placeholder="Enter rationale" required maxlength="240" rows="2"></textarea></label>
+<button>Save draft</button>
+</form>
+<output aria-live="polite"></output>
+</main><script src="./decision.js"></script></body></html>

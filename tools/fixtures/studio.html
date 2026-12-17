@@ -1,0 +1,28 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>Workshop Agenda</title>
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; style-src 'unsafe-inline'; object-src 'none'; base-uri 'none'; form-action 'none'">
+<style>
+*{box-sizing:border-box}body{margin:0;background:#fff8ee;color:#301f24;font:18px/1.45 "Inter",Arial,sans-serif}
+header{color:#fff7f0;background:#6c3343;padding:21px 26px;font-size:22px;font-weight:700}
+main{padding:23px 26px}h1{font-size:34px;letter-spacing:-1px;margin:0}
+.sub{color:#665157;margin:5px 0 21px}
+.slots{display:flex;gap:42px}
+button,input{font:inherit;color:inherit}
+button{background:#f1e0d1;cursor:pointer;border:0;border-radius:8px;font-weight:700;padding:10px 16px}
+button[aria-pressed=true]{background:#f6bc9d;box-shadow:inset 0 -3px #753641}
+#picked{font-weight:650;margin:15px 0 19px}
+form{display:grid;gap:15px}
+label{display:grid;gap:5px;font-weight:600}
+input{box-sizing:border-box;width:100%;min-height:44px;border:1.5px solid #c8a9a4;background:white;border-radius:9px;padding:9px 13px}input:focus{outline:2px solid #ad635e;outline-offset:1px}
+#save{justify-self:start}
+output:not(:empty){display:block;font-weight:700;padding:11px 0;color:#64303d}
+</style></head>
+<body><header>Workshop Agenda</header>
+<main><h1>Plan a session</h1><p class="sub">Choose a time and save a local agenda draft.</p>
+<div class="slots"><button id="morning" aria-pressed="false">Morning slot</button><button id="evening" aria-pressed="false">Evening slot</button></div>
+<p id="picked">No time selected</p>
+<form>
+<label>Session title<input name="title" placeholder="Enter title" autocomplete="off" required maxlength="96"></label>
+<button id="save">Save agenda</button>
+</form><output aria-live="polite"></output>
+</main><script src="./studio.js"></script></body></html>

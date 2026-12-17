@@ -1,0 +1,322 @@
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import { readBoxes, mergeBoxes, recognize, tesseractEnv } from '../desktop/ocr.mjs'
+import { screenRows, resolveTextActions, textPlan } from '../desktop/text-model.mjs'
+
+const sample =
+  '1\t1\t0\t0\t0\t0\t0\t0\t800\t560\t-1\t\n5\t1\t4\t1\t1\t1\t168\t362\t39\t13\t97\tSave\n5\t1\t4\t1\t1\t2\t214\t363\t33\t12\t97\tnote'
+test('OCR groups adjacent words and scales to the model viewport', () => {
+  assert.deepEqual(readBoxes(sample), [{ text: 'Save note', x: 259, y: 658, width: 99, height: 23 }])
+  assert.throws(() => readBoxes(''))
+})
+test('resolved references stay bound to the observed controls', () => {
+  const targets = { t0: readBoxes(sample)[0] }
+  const raw = JSON.stringify({ actions: [{ name: 'click', target: 't0', x: 900, y: 900 }] })
+  assert.deepEqual(resolveTextActions(raw, targets), [{ name: 'click', x: 259, y: 658 }])
+  assert.throws(() => resolveTextActions(raw, {}))
+})
+test('text planner sends labels only and never attaches a screen', async () => {
+  const actions = await textPlan(
+    { responses: 'https://example.invalid/v1/responses', token: 'test', model: 'deepseek-v4.1-flash' },
+    { goal: 'Save note', config: {}, memory: [], history: [] },
+    readBoxes(sample),
+    new AbortController().signal,
+    async (url, options) => {
+      assert.equal(url.pathname, '/v1/chat/completions')
+      assert.equal(options.body.includes('image_url'), false)
+      assert.equal(JSON.parse(options.body).thinking.type, 'disabled')
+      return Response.json({
+        choices: [{ message: { content: '{"actions":[{"name":"click","target":"t0"}]}' } }],
+      })
+    },
+  )
+  assert.equal(actions[0].x, 259)
+})
+
+test('DeepSeek reasons over an OCR revision and stays in fast mode on the practice canvas', async () => {
+  const config = { responses: 'https://example.invalid/v1/responses', token: 'test', model: 'deepseek-v4.1-flash' }
+  const task = {
+    goal: { originalRequest: 'Save note', revisions: ['Keep the note open without saving.'] },
+    config: {}, memory: [], history: [],
+  }
+  for (const labels of [readBoxes(sample), null]) {
+    await textPlan(config, task, labels, new AbortController().signal, async (_url, { body }) => {
+      const request = JSON.parse(body)
+      assert.equal(request.thinking.type, labels ? 'enabled' : 'disabled')
+      assert.deepEqual(JSON.parse(request.messages.at(-1).content).currentRequest, task.goal)
+      return Response.json({ choices: [{ message: { content: '{"actions":[{"name":"done","text":"Left open."}]}' } }] })
+    })
+  }
+})
+
+test('a second layout pass fills gaps without duplicating or merging existing targets', async () => {
+  const [first] = readBoxes(sample)
+  const next = { ...first, y: 860 }
+  const combined = mergeBoxes([first], [{ ...first, x: first.x + 3 }, next])
+  assert.deepEqual(combined, [first, next])
+})
+
+test('a truncated response is never acted on and one bounded retry counts both requests', async () => {
+  const { Activity } = await import('../src/activity.mjs')
+  const activity = new Activity()
+  const config = {
+    responses: 'https://example.invalid/v1/responses',
+    token: 'test',
+    model: 'deepseek-v4.1-flash',
+  }
+  const task = { activity, goal: 'hello', config: {}, memory: [], history: [] }
+  const attempts = []
+  const answer = (reason) =>
+    Response.json({
+      usage: { prompt_tokens: 30, completion_tokens: 5 },
+      choices: [
+        {
+          finish_reason: reason,
+          message: {
+            content: JSON.stringify({
+              actions: [reason === 'length' ? { name: 'click', x: 45, y: 70 } : { name: 'done', text: 'OK' }],
+            }),
+          },
+        },
+      ],
+    })
+  const actions = await textPlan(config, task, [], new AbortController().signal, async (_url, options) => {
+    attempts.push(JSON.parse(options.body).max_tokens)
+    return answer(attempts.length === 1 ? 'length' : 'stop')
+  })
+  assert.deepEqual(attempts, [1400, 2800])
+  assert.deepEqual(actions, [{ name: 'done', text: 'OK' }])
+  assert.deepEqual(activity.report().tokens, { input: 60, output: 10, total: 70 })
+  const failed = new Activity()
+  await assert.rejects(
+    textPlan(config, { ...task, activity: failed }, [], new AbortController().signal, async () =>
+      answer('length'),
+    ),
+    /output limit/,
+  )
+  assert.equal(failed.report().requests.length, 2)
+  const cancelled = new AbortController()
+  let count = 0
+  await assert.rejects(
+    textPlan(config, task, [], cancelled.signal, async () => {
+      count++
+      cancelled.abort()
+      return answer('length')
+    }),
+    { name: 'AbortError' },
+  )
+  assert.equal(count, 1)
+})
+
+test('row layout keeps stable IDs and places columns in visual order', async () => {
+  const box = { width: 30, height: 18 }
+  assert.deepEqual(
+    screenRows({
+      t0: { ...box, text: '$40', x: 200, y: 101 },
+      t1: { ...box, text: 'North', x: 100, y: 103 },
+      t2: { ...box, text: 'West', x: 100, y: 125 },
+    }),
+    [
+      [
+        ['t1', 'North', 100, 103],
+        ['t0', '$40', 200, 101],
+      ],
+      [['t2', 'West', 100, 125]],
+    ],
+  )
+})
+
+test('text planner separates windows without breaking aligned table columns or changing target IDs', async () => {
+  const label = (text, x, y, width = 25) => ({ text, x, y, width, height: 18 })
+  const labels = [
+    label('Source', 100, 50), label('Destination', 600, 50),
+    label('Vendor', 60, 150), label('Lead time', 400, 150),
+    label('Oak', 60, 250), label('3 days', 400, 250),
+    label('Cedar', 60, 350), label('2 days', 400, 350),
+    label('Vendor field', 600, 200), label('Total field', 600, 300), label('Save', 600, 400),
+  ]
+  const [click] = await textPlan(
+    { responses: 'https://example.invalid/v1/responses', token: 'test', model: 'test' },
+    { goal: 'Use the table to fill the vendor field', config: {}, memory: [], history: [] },
+    labels,
+    new AbortController().signal,
+    async (_url, { body }) => {
+      const { screenColumns } = JSON.parse(JSON.parse(body).messages.at(-1).content)
+      assert.deepEqual(screenColumns.map((column) => column.flat().map(([id]) => id)), [
+        ['t0', 't2', 't3', 't4', 't5', 't6', 't7'],
+        ['t1', 't8', 't9', 't10'],
+      ])
+      return Response.json({ choices: [{ message: { content: '{"actions":[{"name":"click","target":"t8"}]}' } }] })
+    },
+  )
+  assert.equal(click.x, 600)
+  assert.equal(click.y, 200)
+})
+
+test('text planner accepts end_turn, cancels failed streams, and rejects empty payloads', async () => {
+  const config = {
+    responses: 'https://example.invalid/v1/responses',
+    token: 'test',
+    model: 'deepseek-v4.1-flash',
+  }
+  const task = { goal: 'Finish', config: {}, memory: [], history: [] }
+
+  const actions = await textPlan(config, task, [], new AbortController().signal, async () =>
+    Response.json({
+      choices: [
+        { finish_reason: 'end_turn', message: { content: '{"actions":[{"name":"done","text":"OK"}]}' } },
+      ],
+    }),
+  )
+  assert.deepEqual(actions, [{ name: 'done', text: 'OK' }])
+
+  let cancelled = false
+  await assert.rejects(
+    textPlan(config, task, [], new AbortController().signal, async () => ({
+      ok: false,
+      status: 502,
+      body: {
+        cancel() {
+          cancelled = true
+        },
+      },
+    })),
+    /Text model HTTP 502/,
+  )
+  assert.equal(cancelled, true)
+
+  for (const reply of [
+    () => new Response('not json', { status: 200 }),
+    () => Response.json({ choices: [{ finish_reason: 'stop', message: { content: '   ' } }] }),
+  ]) {
+    await assert.rejects(textPlan(config, task, [], new AbortController().signal, reply), /Incomplete model/)
+  }
+})
+
+test('OCR TSV parser ignores malformed rows with non-finite or negative coordinates', () => {
+  const malformed =
+    sample +
+    '\n5\t1\t4\t1\t2\t1\tbad\t10\t20\t12\t95\tIgnored\n5\t1\t4\t1\t3\t1\t-5\t10\t20\t12\t95\tNegative' +
+    '\n5\t1\t4\t1\t3\t1\t10\t10\tNaN\t12\t95\tBadWidth' +
+    '\n5\t1\t4\t1\t3\t1\t10\t10\t20\t12\tNaN\tUnknownConfidence'
+  assert.throws(() => readBoxes(sample.replace('800', 'Infinity')), /image dimensions/)
+  assert.deepEqual(readBoxes(malformed), [{ text: 'Save note', x: 259, y: 658, width: 99, height: 23 }])
+  assert.deepEqual(readBoxes(sample.replaceAll('\n', '\r\n')), [
+    { text: 'Save note', x: 259, y: 658, width: 99, height: 23 },
+  ])
+})
+
+test('tesseractEnv preserves Windows system variables case-insensitively and keeps POSIX behavior clean', () => {
+  const win = tesseractEnv(
+    {
+      PATH: undefined,
+      Path: 'C:\\Program Files\\Tesseract-OCR',
+      SystemRoot: 'C:\\Windows',
+      windir: 'C:\\Windows',
+      PathExt: '.COM;.EXE',
+      TEMP: 'C:\\Temp',
+      tmp: 'C:\\Tmp',
+      tessdata_prefix: 'C:\\tessdata',
+      ANTHROPIC_API_KEY: 'secret-key',
+    },
+    'win32',
+    { LANG: 'C.UTF-8', OMP_THREAD_LIMIT: '1' },
+  )
+  assert.deepEqual(win, {
+    LANG: 'C.UTF-8',
+    OMP_THREAD_LIMIT: '1',
+    PATH: 'C:\\Program Files\\Tesseract-OCR',
+    TESSDATA_PREFIX: 'C:\\tessdata',
+    SystemRoot: 'C:\\Windows',
+    WINDIR: 'C:\\Windows',
+    PATHEXT: '.COM;.EXE',
+    TEMP: 'C:\\Temp',
+    TMP: 'C:\\Tmp',
+  })
+
+  const posix = tesseractEnv(
+    {
+      Path: '/ignored-on-posix',
+      PATH: '/usr/bin',
+      SystemRoot: 'C:\\Windows',
+      WINDIR: 'C:\\Windows',
+      PATHEXT: '.EXE',
+      TEMP: '/tmp',
+      TMP: '/tmp',
+      TESSDATA_PREFIX: '/usr/share/tessdata',
+      DEEPSEEK_API_KEY: 'secret-key',
+    },
+    'linux',
+    { LANG: 'C.UTF-8', OMP_THREAD_LIMIT: '1' },
+  )
+  assert.deepEqual(posix, {
+    LANG: 'C.UTF-8',
+    OMP_THREAD_LIMIT: '1',
+    PATH: '/usr/bin',
+    TESSDATA_PREFIX: '/usr/share/tessdata',
+  })
+
+  assert.deepEqual(tesseractEnv({ Path: '/ignored-without-PATH' }, 'darwin'), {})
+})
+
+test('recognize spawns tesseract with windowsHide and sanitized env and guards non-string language', async () => {
+  const calls = []
+  const fakeExec = (file, args, options, cb) => {
+    calls.push({ file, args, options })
+    queueMicrotask(() => cb(null, sample.replaceAll('\n', '\r\n')))
+    return { stdin: { on() {}, end() {} } }
+  }
+
+  const boxes = await recognize('data:image/png;base64,AAAA', new AbortController().signal, 'eng', {
+    exec: fakeExec,
+    platform: 'win32',
+    env: {
+      Path: 'C:\\Tesseract',
+      SystemRoot: 'C:\\Windows',
+      windir: 'C:\\Windows',
+      PATHEXT: '.EXE',
+      TEMP: 'C:\\Temp',
+      TMP: 'C:\\Tmp',
+      OPENAI_API_KEY: 'secret',
+    },
+  })
+  assert.deepEqual(boxes, [{ text: 'Save note', x: 259, y: 658, width: 99, height: 23 }])
+  assert.equal(calls.length, 2)
+  assert.deepEqual(
+    calls.map((c) => c.args),
+    [
+      ['stdin', 'stdout', '-l', 'eng', '--psm', '11', 'tsv'],
+      ['stdin', 'stdout', '-l', 'eng', '--psm', '3', 'tsv'],
+    ],
+  )
+  for (const call of calls) {
+    assert.equal(call.file, 'tesseract')
+    assert.equal(call.options.windowsHide, true)
+    assert.equal(call.options.env.PATH, 'C:\\Tesseract')
+    assert.equal(call.options.env.SystemRoot, 'C:\\Windows')
+    assert.equal(call.options.env.WINDIR, 'C:\\Windows')
+    assert.equal(call.options.env.PATHEXT, '.EXE')
+    assert.equal(call.options.env.TEMP, 'C:\\Temp')
+    assert.equal(call.options.env.TMP, 'C:\\Tmp')
+    assert.equal(call.options.env.LANG, 'C.UTF-8')
+    assert.equal(call.options.env.OMP_THREAD_LIMIT, '1')
+    assert.equal('OPENAI_API_KEY' in call.options.env, false)
+  }
+
+  let invoked = 0
+  const spyExec = () => {
+    invoked++
+    throw Error('should not spawn')
+  }
+  for (const badLanguage of [123, null, true, ['eng'], {}, Symbol('eng'), '../eng', 'e']) {
+    await assert.rejects(
+      recognize('data:image/png;base64,AAAA', new AbortController().signal, badLanguage, { exec: spyExec }),
+      (err) => {
+        assert.equal(err.name, 'Error')
+        assert.match(err.message, /Invalid OCR language/)
+        return true
+      },
+    )
+  }
+  assert.equal(invoked, 0)
+})
