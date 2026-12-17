@@ -127,3 +127,7 @@ npm test
 ## 7. 致谢与许可
 
 本项目基于 [Valen-Team/Open Skydive](https://github.com/Valen-Team/open-skydive)，遵循 Apache License 2.0。原始项目与贡献者版权归其各自作者所有；本仓库的修改部分同样以 Apache-2.0 发布。
+
+## 8. 参与贡献
+
+公开仓库允许任何人 **Fork + Pull Request**；直接 push 只限维护者。流程、测试要求与密钥安全规范见 [CONTRIBUTING.zh-CN.md](../CONTRIBUTING.zh-CN.md)；问题与想法可通过 [Issues](https://github.com/shenwz1986/skydive-win/issues) 或 [Discussions](https://github.com/shenwz1986/skydive-win/discussions) 提出。

@@ -6,6 +6,7 @@
 - **English guide:** [docs/skydive-win.md](docs/skydive-win.md)
 - **实时模式配置:** 在 `.env` 中填写 `SKYDIVE_REALTIME_API_KEY`（不要提交），然后到控制设置选择 **实时模式**。
 - **实测:** 单轮实时决策约 2–4 秒，完整落子约 4–6 秒，约 60 秒完成 6 个合法象棋红方回合（Windows）；限制与安全说明见文档。
+- **参与贡献:** 任何人均可通过 **Fork + Pull Request** 参与；见 [CONTRIBUTING.zh-CN.md](CONTRIBUTING.zh-CN.md) / [English](CONTRIBUTING.md)，问题与想法可用 Issues 或 Discussions。
 
 > 为兼容上游打包与安装路径，应用内名称仍为 **Open Skydive**。下面是上游 README；其中的下载与 Release 链接指向原项目。
 

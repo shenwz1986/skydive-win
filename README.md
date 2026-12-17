@@ -6,6 +6,7 @@
 - **English guide:** [docs/skydive-win.md](docs/skydive-win.md)
 - **Realtime setup:** set `SKYDIVE_REALTIME_API_KEY` in `.env` (never commit it), then choose **Realtime mode** in Control settings.
 - **Measured:** ~2-4 s per realtime decision, ~4-6 s per full move, 6 legal Xiangqi moves in ~60 s on Windows; see the guide for limits and safety notes.
+- **Contributing:** everyone is welcome via **fork + pull request**; see [CONTRIBUTING.md](CONTRIBUTING.md) / [中文贡献指南](CONTRIBUTING.zh-CN.md). Use Issues or Discussions for bugs and ideas.
 
 > The in-app name remains **Open Skydive** for upstream packaging compatibility. The upstream README follows below; upstream download and release links refer to the original project.
 

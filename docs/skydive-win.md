@@ -62,3 +62,7 @@ npm test
 ## License and credits
 
 Based on [Valen-Team/Open Skydive](https://github.com/Valen-Team/open-skydive), licensed under Apache License 2.0. Original copyrights belong to their respective authors; modifications in this repository are released under the same license. See [LICENSE](../LICENSE) and [skydive-win.zh-CN.md](skydive-win.zh-CN.md) (Chinese, more detail).
+
+## Contributing
+
+Everyone is welcome to contribute via **fork + pull request**; direct push is limited to maintainers. See [CONTRIBUTING.md](../CONTRIBUTING.md) (or [中文指南](../CONTRIBUTING.zh-CN.md)) for workflow, test requirements and secret-handling rules. Use Issues or Discussions for bugs and ideas.
