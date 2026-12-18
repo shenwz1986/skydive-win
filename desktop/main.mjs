@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto'
 import { appendFileSync, writeFileSync } from 'node:fs'
-import { delay, isAxClick, lowRiskClick, observedLabel, ocrTarget, toPoint } from '../src/actions.mjs'
+import { delay, isAxClick, lowRiskClick, observedLabel, ocrTarget, pointerAction, toPoint } from '../src/actions.mjs'
 import { checkReplan, checkRisk, confirmListSelection, stepEvidence, decideSpeech, decisionReviewer, expectedEffect, riskReview, routeSpeech } from './dual-brain.mjs'
 import { buildDeciders, configureExecution, developmentDecisions } from './decision-provider.mjs'
 import { DuplexPreview } from './duplex-preview.mjs'
@@ -80,6 +80,7 @@ const prefs = (file) => ({
   spellcheck: false,
 })
 let selecting = null
+let lastMark = null
 let win,
   overlay,
   control,
@@ -592,6 +593,16 @@ function realtimeInstructions(task) {
   )
 }
 
+// Windows-style pointer shortcuts inspired by OpenSkydive-Windows:
+// "click here" clicks the current mouse position; "click it" follows the last
+// mark, so a mark made earlier (even in the previous task) can be confirmed and
+// clicked without screenshot-based coordinate guessing.
+function pointerClick(task) {
+  if (!control) return null
+  const raw = task.revisions?.at(-1) ?? task.goal
+  return pointerAction(raw, { point: control.sample, area: control.area, lastMark })
+}
+
 async function realtimePlan(task, signal) {
   const key = config.realtimeKey
   if (!key) throw Error('未配置豆包语音 API Key（SKYDIVE_REALTIME_API_KEY）')
@@ -764,6 +775,8 @@ const host = {
     executedActions.set(task.activity, { action, scene: decisionScenes.get(task.activity) })
   },
   async plan(task, signal) {
+    const pointed = pointerClick(task)
+    if (pointed) return [pointed]
     if (task.config.realtime) return await realtimePlan(task, signal)
     const flow = task.flow
     let feedback
@@ -970,6 +983,7 @@ const host = {
         await control.restore(signal)
       }
       await control.perform(a, cfg, signal, assertFocus, beforePress, verifyAx)
+      if (a.name === 'mark' && a.x != null) lastMark = { x: a.x, y: a.y }
       if (cfg.mode === 'vision' && !cfg.guide && !session.task?.voice && !session.task?.flow) {
         const settleMs =
           a.name === 'type' || (a.name === 'key' && (a.key === 'primary+k' || a.key === 'primary+f'))
@@ -1027,6 +1041,7 @@ const session = new Session(host, (state) => {
 })
 
 function mark(a) {
+  if (a?.name === 'clear') lastMark = null
   if (overlay && !overlay.isDestroyed()) overlay.webContents.send('mark', a)
 }
 

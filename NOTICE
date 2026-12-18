@@ -15,6 +15,9 @@ Modifications in skydive-win are released under the same Apache License 2.0:
 - Doubao Seed-Realtime screen-stream planner, short trigger audio, early text
   parsing, click2 actions, frame size/backpressure limits and idle keep-alive.
 - Chess/game automation hints and Windows realtime latency/robustness fixes.
+- Upstream v0.6.1 merge (Windows HiDPI/SendInput/UIPI fixes, auto-run, checkpointed
+  pause/resume, browser navigation, Welcome flow, installers, updater, MCP updates).
+- Pointer shortcuts inspired by OpenSkydive-Windows (click here / click it).
 - Additional tests and documentation under docs/.
 
 No API keys or credentials are included in this repository. Configure your own

@@ -7,6 +7,7 @@ What this fork adds on top of upstream:
 - **Realtime mode** — Doubao Seed-Realtime screen stream (≤2 FPS) with a ~1.1 s spoken trigger, early text parsing, `click2` two-point actions, frame-size/backpressure limits and idle keep-alive.
 - **Full-auto mode** and **two-mode settings** — one switch for desktop control + full auto + realtime; a separate custom mode still exposes all upstream options (auto-run, AX, task review, incremental voice, etc.).
 - **Chess / game helpers** — `click2` move prompts for chess goals and an optional extra-instructions box for board calibration; measured ~2–4 s per decision and 6 legal Xiangqi moves in ~60 s on Windows.
+- **Pointer shortcuts** — `点击这里` / `click here` clicks at the current mouse position; `点击它` / `click it` follows the last mark (inspired by OpenSkydive-Windows).
 - **Upstream v0.6.1** — Windows HiDPI/UIPI/SendInput fixes, auto-run for routine steps, checkpointed pause/resume, browser direct navigation, Welcome/startup flow, one-line installers, updater, MCP improvements and more.
 
 - **Chinese guide / 中文说明:** [docs/skydive-win.zh-CN.md](docs/skydive-win.zh-CN.md)
