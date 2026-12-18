@@ -15,20 +15,41 @@ const planners = new Map([
   ['chat', planChatVision],
   ['valen', planValen],
 ])
+export const AX_VISION_SLOTS = new Set(['primary', 'alternate', 'deepseek', 'anthropic', 'chat'])
+
+export function supportsAxTree({ platform = process.platform, env = process.env } = {}) {
+  return platform === 'darwin' && env?.SKYDIVE_AX_TREE !== '0'
+}
 
 // Every source of a proposal (early, spoken step, typed or follow-up) uses
 // this same provider binding. An OCR profile can never acquire an image.
 export function nativePlanner(slot, provider, screenshotSize) {
   const run = planners.get(slot)
   if (!run || !provider || provider.textOnly) throw Error('所选模型不支持原生视觉')
-  const usesCoordinates = slot === 'chat' || slot === 'deepseek'
+  const usesCoordinates = slot === 'primary' || slot === 'alternate' || slot === 'chat' || slot === 'deepseek'
   return (task, frame, signal) => {
-    const size = usesCoordinates && task.config.desktop && !task.landmarks && screenshotSize?.(frame)
+    const size = usesCoordinates && task.config.desktop && !task.landmarks && !task.verifyingGoal && screenshotSize?.(frame)
     return run(provider, size ? { ...task, screenshotSize: size } : task, frame, signal)
   }
 }
 
-export function executionSettings(options, config, textVerifier = false, fastDecider = false) {
+export async function verifyScreenGoal(plan, { goal, config, activity }, { frame, state }, signal) {
+  const limit = AbortSignal.any([signal, AbortSignal.timeout(4500)])
+  try {
+    // Read the screenshot independently of the action history and primary
+    // planner response, with no action stream or dispatch path.
+    const actions = await plan({
+      config, goal, activity, verifyingGoal: true, latestScreenText: state.ocrRows,
+    }, frame, limit)
+    limit.throwIfAborted()
+    return actions.length === 1 && actions[0].name === 'done' && actions[0].text === 'complete'
+  } catch {
+    signal.throwIfAborted()
+    return false
+  }
+}
+
+export function executionSettings(options, config, textVerifier = false, fastDecider = false, runtime) {
   if (!['vision', 'local'].includes(options.mode)) throw Error('未知的后端')
   if (options.desktop === true && options.realtime === true && !options.guide) {
     if (!config.realtimeKey) throw Error('未配置豆包语音 API Key（SKYDIVE_REALTIME_API_KEY）')
@@ -52,6 +73,9 @@ export function executionSettings(options, config, textVerifier = false, fastDec
       realtime: true,
       fastClicks: true,
       countdown: false,
+      axTree: false,
+      taskReview: false,
+      autoOrdinary: false,
       incremental: false,
       continuous: false,
       prelocate: false,
@@ -71,6 +95,9 @@ export function executionSettings(options, config, textVerifier = false, fastDec
   const autoApprove = desktop && !options.guide && (options.autoApprove === true || realtime)
   const dual = native && options.brain === 'dual' && !autoApprove
   const fastDecision = dual && fastDecider && modelSlot !== 'valen' && !options.guide
+  const axEligible =
+    supportsAxTree(runtime) && desktop && native && !dual && !autoApprove && !realtime && AX_VISION_SLOTS.has(modelSlot)
+  const axTree = axEligible && options.axTree === true
   const settings = {
     mode: options.mode,
     modelSlot,
@@ -85,27 +112,36 @@ export function executionSettings(options, config, textVerifier = false, fastDec
       .trim()
       .slice(0, 1200),
     localOcr: desktop && (vision ? provider.textOnly : options.localOcr === true),
+    axTree,
     verifyGoal: !!(options.verifyGoal && textVerifier && provider.textOnly && !options.guide),
     reviseGoal: !!(vision && !options.guide && (provider.textOnly || fastDecision)),
     autoApprove,
     realtime,
-    fastClicks: desktop && !dual && (options.fastClicks === true || autoApprove),
+    fastClicks: desktop && (!dual || fastDecision) && (options.fastClicks === true || autoApprove),
+    taskReview: desktop && vision && !options.guide && !autoApprove && !realtime && options.taskReview === true,
+    autoOrdinary:
+      desktop && vision && !dual && !options.guide && !autoApprove && !realtime && options.autoOrdinary === true,
     countdown: !dual && options.countdown !== false && !autoApprove,
   }
-  settings.incremental = vision && !settings.verifyGoal && (options.incremental ?? native) === true
-  settings.continuous = native && options.continuous !== false && supportsFlow(settings)
+  settings.incremental = !axTree && vision && !settings.verifyGoal && (options.incremental ?? native) === true
+  settings.continuous = !axTree && native && options.continuous !== false && supportsFlow(settings)
   settings.prelocate =
+    !axTree &&
     modelSlot === 'deepseek' &&
     settings.continuous &&
     desktop &&
     !settings.guide &&
     options.prelocate === true
-  if (settings.continuous) settings.fastClicks = settings.countdown = false
+  if (settings.continuous || (settings.taskReview && dual && !fastDecision)) settings.fastClicks = false
+  if (settings.continuous || settings.taskReview || settings.autoOrdinary || autoApprove) settings.countdown = false
   if (realtime) {
     settings.incremental = false
     settings.continuous = false
     settings.prelocate = false
     settings.verifyGoal = false
+    settings.axTree = false
+    settings.taskReview = false
+    settings.autoOrdinary = false
   }
   return settings
 }
@@ -135,7 +171,8 @@ async function readTarget(plan, task, image, signal) {
     landmarks: task.landmarks,
     label: task.label,
   }
-  const limit = AbortSignal.any([signal, AbortSignal.timeout(4500)])
+  const timeoutMs = !unit && task.config.desktop && !task.voice && !task.flow && !task.landmarks ? 14000 : 4500
+  const limit = AbortSignal.any([signal, AbortSignal.timeout(timeoutMs)])
   let result
   try {
     result = await plan(read, image, limit)

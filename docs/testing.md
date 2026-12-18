@@ -1,6 +1,6 @@
 # Checking a build
 
-Use Node 24 and run `npm ci` followed by `npx install-electron`. The desktop tests use a temporary application profile. The browser build is a single HTML document with no remote dependencies.
+Use Node.js 22.12+ (or Node 24) and run `npm ci` followed by `npx install-electron`. The desktop tests use a temporary application profile. The browser build is a single HTML document with no remote dependencies.
 
 [CI](../.github/workflows/ci.yml) runs on pull requests targeting `main` and pushes to `main`. It installs the locked dependencies with package scripts disabled, runs `npm test`, checks the three generated HTML files against Git and runs the browser checks in Chrome. No API keys, speech packs or desktop permissions are required.
 
@@ -44,7 +44,7 @@ npm run test:single-brain -- --audio out/sunset.wav --baseline
 npm run test:single-brain -- --audio out/sunset.wav
 ```
 
-The optional runs below use real services and may incur charges. Keep the private file outside version control. With `--env`, DeepSeek Vision is the default and requires `DEEPSEEK_API_KEY`. It receives images and text. Dual uses the same key for a separate visual check per model click. The legacy `--route text` control uses a compatible base URL and token. All voice trials use local streaming recognition.
+The optional runs below use real services and may incur charges. Keep the private file outside version control. With `--env`, DeepSeek Vision is the default planner and requires `DEEPSEEK_API_KEY`. It receives images and text. Dual independently checks each click with hosted Valen 4B by default (`SKYDIVE_DUAL_DECIDER=valen`), or with the same planner when `SKYDIVE_DUAL_DECIDER=planner`. The legacy `--route text` control uses a compatible base URL and token. All voice trials use local streaming recognition.
 
 ```sh
 npm run test:single-brain -- --audio out/sunset.wav --env .env --brain single
@@ -130,7 +130,7 @@ The recorder opens a private workspace with two editable test windows. It enters
 
 The [full workshop](https://github.com/Valen-Team/open-skydive/releases/download/v0.3.0/workshop-full.mp4) and [full quote comparison](https://github.com/Valen-Team/open-skydive/releases/download/v0.3.0/quotes-full.mp4) preserve the desktop view. The 1600 × 900 edits use crops from these captures, explanatory text and transition tones. The comparison ends with a short hold on the verified draft. The two previews in the recordings table play at 2×.
 
-The [14-second clip](media/voice-takeover.mp4) at the top of the README is a cut from the full workshop recording. The [recording script](../tools/demo-workflow.mjs) routes synthesized English speech through a virtual microphone, approves the morning slot and enters a title by text. After the attendance changes, a scripted pointer click pauses the pending save. The script checks that no agenda has been saved at that point. The full recording continues with a new time and a separately approved save.
+The [14-second clip](media/voice-takeover.mp4) is a cut from the full v0.3.0 workshop recording. The [recording script](../tools/demo-workflow.mjs) routes synthesized English speech through a virtual microphone, approves the morning slot and enters a title by text. After the attendance changes, a scripted pointer click pauses the pending save. The script checks that no agenda has been saved at that point. The full recording continues with a new time and a separately approved save.
 
 Use an empty 1440 × 900 Xvfb display with a compositor, xdotool, Tesseract with English data, an English locale and FFmpeg with x11grab, libx264 and Flite. Install the speech model with `npm run voice:install`. Run from the repository root.
 

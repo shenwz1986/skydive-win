@@ -2,6 +2,7 @@ import assert from 'node:assert/strict'
 import test from 'node:test'
 import { setImmediate as flush } from 'node:timers/promises'
 import { defaults, Session } from '../src/session.mjs'
+import { modelAction } from '../src/actions.mjs'
 import { planDeepSeek } from '../desktop/deepseek-vision.mjs'
 import { planWithGoalCheck } from '../desktop/goal-check.mjs'
 
@@ -636,4 +637,105 @@ test('the target sample overlaps risk inference and can revoke it before the ver
   assert.equal(fx.session.state.phase, 'done')
   assert(!fx.events.includes('review'))
   assert.deepEqual(fx.inputs, [])
+})
+
+test('AX click ends same-frame batch for both plain JSON and streamed suffixes, and drops stale trailing AX clicks', bounded, async () => {
+  const makeObs = (id) => ({
+    observationId: id,
+    windowId: 'pid:10:win:1',
+    scope: { area: { x: 0, y: 0, width: 1000, height: 1000 } },
+    candidates: [
+      { id: 'c1', role: 'button', name: 'Save', context: 'Profile', x: 260, y: 340, width: 80, height: 30 },
+    ],
+    bindings: {
+      c1: { id: 'c1', windowId: 'pid:10:win:1', role: 'button', name: 'Save', context: 'Profile', rawRect: { x: 220, y: 325, width: 80, height: 30 } },
+    },
+    protectedRects: [],
+  })
+
+  for (const mode of ['json', 'stream', 'json-non-adaptive']) {
+    const performed = []
+    let streamTail = null
+    let streamNotify = null
+    const session = new Session(
+      {
+        focusToken: () => 'A',
+        plan(task, signal) {
+          task.recordEvidence({ round: task.rounds })
+          if (mode !== 'json-non-adaptive') task.observe({ hash: 'h-' + task.rounds })
+          if (task.rounds > 1) return [done]
+          const ctx = task.recordObservation(makeObs('obs-' + mode))
+          const axClick = modelAction({ name: 'click', target: 'c1' }, null, ctx)
+          const batch = [axClick, { name: 'key', key: 'primary+a' }, type, done]
+          if (mode === 'stream') {
+            streamTail = Promise.withResolvers()
+            return task.streamActions((notify) => {
+              streamNotify = (item, idx) => notify(item, idx)
+              return streamTail.promise
+            }, signal)
+          }
+          return batch
+        },
+        recheck() {},
+        hitTest() {
+          return { ok: true, matched: true }
+        },
+        perform(a) {
+          performed.push(a)
+        },
+      },
+      (state) => {
+        if (state.phase === 'review') session.review(state.id, true)
+      },
+    )
+    session.config = { ...defaults, mode: 'vision', desktop: true, speed: 'fast', quick: false, countdown: false }
+    const pending = session.submit('Click Save and type')
+    if (mode === 'stream') {
+      await flush()
+      const ctx = session.task.axContext
+      const axClick = modelAction({ name: 'click', target: 'c1' }, null, ctx)
+      const tailItems = [axClick, { name: 'key', key: 'primary+a' }, type, done]
+      streamNotify(tailItems[0], 0)
+      await flush()
+      streamNotify(tailItems[1], 1)
+      streamNotify(tailItems[2], 2)
+      streamNotify(tailItems[3], 3)
+      streamTail.resolve(tailItems)
+    }
+    await pending
+    assert.equal(performed.length, 1, mode)
+    assert.equal(performed[0].name, 'click', mode)
+    assert.equal(performed.filter((a) => a.name === 'key' || a.name === 'type').length, 0, mode)
+  }
+
+  // Earlier wait or input before an AX click drops the stale trailing AX click.
+  for (const prefix of [{ name: 'wait', ms: 50 }, type]) {
+    const performed = []
+    const session = new Session(
+      {
+        focusToken: () => 'A',
+        plan(task) {
+          task.recordEvidence({ round: task.rounds })
+          if (task.rounds > 1) return [done]
+          const ctx = task.recordObservation(makeObs('obs-prefix-' + prefix.name))
+          const axClick = modelAction({ name: 'click', target: 'c1' }, null, ctx)
+          return [prefix, axClick]
+        },
+        recheck() {},
+        hitTest() {
+          return { ok: true, matched: true }
+        },
+        perform(a) {
+          performed.push(a)
+        },
+      },
+      (state) => {
+        if (state.phase === 'review') session.review(state.id, true)
+      },
+    )
+    session.config = { ...defaults, mode: 'vision', desktop: true, speed: 'fast', quick: false, countdown: false }
+    await session.submit('Prefix then stale AX click')
+    assert.equal(performed.filter((a) => a.name === 'click').length, 0, prefix.name)
+    assert.equal(performed.length, prefix.name === 'wait' ? 0 : 1, prefix.name)
+  }
 })

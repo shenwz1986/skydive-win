@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { quickPlan } from '../src/fast.mjs'
+import { browserAddress, quickPlan } from '../src/fast.mjs'
 import { Session } from '../src/session.mjs'
 import { resolveLabel } from '../desktop/ocr.mjs'
 
@@ -392,5 +392,46 @@ test('interrupted find shortcut cannot resume typing into an uncertain field', a
   await session.resume()
   assert.equal(session.state.phase, 'idle')
   assert.deepEqual(sent, [findKey])
+  assert.deepEqual(plans, [])
+})
+test('a direct browser command accepts one HTTP(S) address and an optional Edge destination', () => {
+  assert.deepEqual(browserAddress('在edge浏览器打开www.baidu.com'), { url: 'https://www.baidu.com/', edge: true })
+  assert.deepEqual(browserAddress('Open https://example.com/results?q=test in Edge'), {
+    url: 'https://example.com/results?q=test', edge: true,
+  })
+  assert.deepEqual(browserAddress('打开 https://example.com/path。'), { url: 'https://example.com/path', edge: false })
+  for (const text of [
+    'open https://example.com then click Save',
+    '打开 https://example.com/a，先别打开',
+    '打开 https://example.com/a如果登录了再打开',
+    '打开 https://example.com/a,然后提交',
+    '打开 https://example.com/a；进入订单',
+    '打开 https://example.com/a？',
+    'open https://example.com/a,then',
+    'open https://example.com/%0a',
+    'open https://example.com/abc%zz',
+    'open https://example.com in Safari',
+    'do not open www.example.com',
+    'open notes.txt',
+    'open javascript:alert(1)',
+    'open file:///tmp/index.html',
+    'open https://someone:password@example.com',
+    'open https://example.com\\@other.example',
+    '在 Edge 浏览器搜索百度',
+  ]) {
+    assert.equal(browserAddress(text), null, text)
+  }
+})
+
+test('local horizontal scroll commands work and preserve axis on follow-up scroll', async () => {
+  const { session, actions, plans } = harness()
+  await session.submit('向右滚动 300')
+  await session.submit('再滚一点')
+  await session.submit('scroll left 250')
+  assert.deepEqual(actions, [
+    { name: 'scroll', dx: 300 },
+    { name: 'scroll', dx: 200 },
+    { name: 'scroll', dx: -250 },
+  ])
   assert.deepEqual(plans, [])
 })

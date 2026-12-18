@@ -1,9 +1,13 @@
 import assert from 'node:assert/strict'
+import { mkdtempSync, rmSync } from 'node:fs'
+import { devNull, tmpdir } from 'node:os'
+import { join } from 'node:path'
 import test from 'node:test'
 import { loadConfig } from '../desktop/config.mjs'
-import { decisionProvider, developmentDecisions } from '../desktop/decision-provider.mjs'
+import { buildDeciders, configureExecution, decisionProvider, developmentDecisions } from '../desktop/decision-provider.mjs'
 import { checkRisk, createDecider, decisionReviewer } from '../desktop/dual-brain.mjs'
 import { nativeGoalVerifier, planWithGoalCheck, requiresSave } from '../desktop/goal-check.mjs'
+import { createSetup } from '../desktop/setup.mjs'
 
 const signal = new AbortController().signal
 const env = {
@@ -164,4 +168,228 @@ test('a pending save asks only about the last step and ignores unsolicited goal 
     async plan() { return [{ name: 'done' }] },
   }), /无法确认/)
   assert.deepEqual(requests, [['step_done']])
+})
+
+function setupFixture(t, base) {
+  const directory = mkdtempSync(join(tmpdir(), 'skydive-deciders-'))
+  t.after(() => rmSync(directory, { recursive: true, force: true }))
+  const safeStorage = {
+    isEncryptionAvailable: () => true,
+    getSelectedStorageBackend: () => 'gnome_libsecret',
+    encryptString: (s) => Buffer.from(s).reverse(),
+    decryptString: (b) => Buffer.from(b).reverse().toString(),
+  }
+  return (options = {}) => createSetup({ base, safeStorage, directory, platform: 'linux', ...options })
+}
+
+function assertNoDeciders(deciders) {
+  for (const key of ['goalVerifier', 'fastProvider', 'fastDecider', 'fastGoalVerifier'])
+    assert.equal(deciders[key], null)
+}
+
+const dual = { mode: 'vision', desktop: true, brain: 'dual' }
+
+test('development transports are bound to the original planner and recover only on clear', async (t) => {
+  const base = loadConfig(devNull, {
+    ...env,
+    SKYDIVE_DUAL_DECIDER: 'proxy',
+    SKYDIVE_GOAL_DECIDER: 'jev-proxy',
+  })
+  const development = await developmentDecisions(base, false)
+  const build = (config) => buildDeciders(config, { base, development })
+  const start = setupFixture(t, base)
+  const initial = start()
+  const original = build(initial.config)
+  assert.ok(original.fastProvider)
+  assert.ok(original.goalVerifier)
+  initial.save({ provider: 'proxy', baseUrl: 'https://new.invalid', token: 'new-key', model: 'vision', persist: true })
+  assertNoDeciders(build(initial.config))
+
+  const restarted = start()
+  assert.equal(restarted.status().source, 'saved')
+  assert.equal(restarted.config.valenUrl, null)
+  assertNoDeciders(build(restarted.config))
+  assert.throws(() => configureExecution(dual, restarted.config, build(restarted.config)), /安装版不支持/)
+  restarted.clear()
+  assert.equal(build(restarted.config).fastProvider?.name, original.fastProvider.name)
+  assert.equal(build(restarted.config).goalVerifier?.name, original.goalVerifier.name)
+
+  const plannerOnly = loadConfig(devNull, { ...env, SKYDIVE_DUAL_DECIDER: 'planner' })
+  assert.equal(decisionProvider(plannerOnly, development), null)
+})
+
+test('saving, restoring and unlocking a planner preserve independent Dual and OCR settings', (t) => {
+  const base = loadConfig(devNull, { DEEPSEEK_API_KEY: 'old-deepseek' })
+  const start = setupFixture(t, base)
+  const setup = start()
+  function check(config, slot) {
+    const deciders = buildDeciders(config, { base })
+    assert.equal(deciders.fastProvider?.name, 'Valen')
+    assert.equal(deciders.fastProvider.model, 'valen-4b')
+    assert.equal(deciders.goalVerifier?.name, 'Valen')
+    assert.equal(deciders.fastGoalVerifier?.name, 'Valen')
+    const settings = configureExecution(dual, config, deciders)
+    assert.equal(settings.modelSlot, slot)
+    assert.equal(settings.fastDecision, true)
+    assert.equal(configureExecution({ ...dual, brain: 'single' }, config, deciders).fastDecision, false)
+  }
+  check(setup.config, 'deepseek')
+  setup.save({ provider: 'deepseek', token: 'new-deepseek' })
+  assert.equal(setup.config.valenUrl, null)
+  check(setup.config, 'deepseek')
+  setup.save({ provider: 'openai', token: 'new-openai', model: 'vision', persist: true })
+  assert.equal(setup.config.deepseekKey, undefined)
+  check(setup.config, 'primary')
+  check(start().config, 'primary')
+  const mac = start({ platform: 'darwin' })
+  assert.equal(mac.status().source, 'locked')
+  check(mac.config, 'deepseek')
+  mac.unlock()
+  assert.equal(mac.status().source, 'saved')
+  check(mac.config, 'primary')
+  mac.clear()
+  assert.equal(mac.status().source, 'default')
+  check(mac.config, 'deepseek')
+})
+
+test('saved planners use only the selected independent credentials and honor explicit opt-outs', async (t) => {
+  for (const [id, url, key] of [
+    ['valen', 'https://original.invalid/v1/decisions', 'private-original'],
+    ['jev', 'https://api.typesafe.ai/v1/systemone', 'private-jev'],
+    ['decisions', 'https://custom.invalid/prefix/v1/decisions', 'private-custom'],
+  ]) {
+    const base = loadConfig(devNull, { ...env, SKYDIVE_DUAL_DECIDER: id, SKYDIVE_GOAL_DECIDER: 'jev' })
+    const setup = setupFixture(t, base)()
+    setup.save({ provider: 'deepseek', token: 'new-planner-key' })
+    const deciders = buildDeciders(setup.config, { base })
+    assert.equal(configureExecution(dual, setup.config, deciders).fastDecision, true)
+    assert.doesNotMatch(JSON.stringify(deciders), /private-|new-planner-key/)
+    await deciders.fastGoalVerifier.decide(
+      { goal: 'Select red', visibleState: { selection: 'Blue' } },
+      signal,
+      async (endpoint, init) => {
+        assert.equal(endpoint, url)
+        assert.equal(init.headers.Authorization, 'Bearer ' + key)
+        assert.doesNotMatch(init.body, /private-|new-planner-key/)
+        return Response.json({ answers: id === 'jev' ? { goal_status: negative } : [normalized] })
+      },
+    )
+    setup.save({ provider: 'proxy', token: 'new-key', model: 'deepseek-v4.1-flash', baseUrl: 'https://new.invalid' })
+    const text = buildDeciders(setup.config, { base })
+    assert.equal(text.goalVerifier?.name, 'Jev')
+    assert.equal(configureExecution({ mode: 'vision', modelSlot: 'primary', verifyGoal: true }, setup.config, text).verifyGoal, true)
+  }
+
+  const base = loadConfig(devNull, { VALEN_DISABLED: '1' })
+  const setup = setupFixture(t, base)()
+  assertNoDeciders(buildDeciders(base))
+  setup.save({ provider: 'openai', token: 'new-key', model: 'vision' })
+  const disabled = buildDeciders(setup.config, { base })
+  assertNoDeciders(disabled)
+  assert.equal(configureExecution(dual, setup.config, disabled).fastDecision, false)
+  const missing = loadConfig(devNull, { SKYDIVE_DUAL_DECIDER: 'jev' })
+  assert.throws(
+    () => configureExecution(dual, setup.config, buildDeciders(setup.config, { base: missing })),
+    /TYPESAFE_API_KEY/,
+  )
+})
+
+test('configureExecution validates decider guards against active config rather than base', () => {
+  // Explicitly disabling Valen allows planner-backed dual mode.
+  const activeSaved = loadConfig(devNull, {
+    VALEN_DISABLED: '1',
+    CHAT_BASE_URL: 'http://127.0.0.1:11434/v1',
+    CHAT_MODEL: 'qwen2.5vl',
+  })
+  const emptyDeciders = buildDeciders(activeSaved)
+  const fallback = configureExecution(
+    { mode: 'vision', modelSlot: 'chat', brain: 'dual', verifyGoal: true },
+    activeSaved,
+    emptyDeciders,
+    true,
+  )
+  assert.equal(fallback.brain, 'dual')
+  assert.equal(fallback.fastDecision, false)
+  assert.equal(fallback.verifyGoal, false)
+
+  // Packaged builds reject internal proxy profiles on the active config.
+  const proxyConfig = loadConfig(devNull, {
+    BASE_URL: 'https://proxy.invalid',
+    AUTH_TOKEN: 'proxy-secret',
+    DEEPSEEK_API_KEY: 'deep-secret',
+    SKYDIVE_DUAL_DECIDER: 'proxy',
+    SKYDIVE_GOAL_DECIDER: 'jev-proxy',
+  })
+  assert.throws(
+    () => configureExecution({ mode: 'vision', modelSlot: 'deepseek', brain: 'dual' }, proxyConfig, buildDeciders(proxyConfig), true),
+    /安装版不支持内部决策代理/,
+  )
+  assert.throws(
+    () => configureExecution({ mode: 'vision', modelSlot: 'primary', verifyGoal: true }, proxyConfig, buildDeciders(proxyConfig), true),
+    /安装版不支持内部决策代理/,
+  )
+
+  // Missing Jev key on active config rejects dual mode.
+  const jevMissing = loadConfig(devNull, {
+    DEEPSEEK_API_KEY: 'deep-secret',
+    SKYDIVE_DUAL_DECIDER: 'jev',
+  })
+  assert.throws(
+    () => configureExecution({ mode: 'vision', modelSlot: 'deepseek', brain: 'dual' }, jevMissing, buildDeciders(jevMissing), true),
+    /TYPESAFE_API_KEY/,
+  )
+
+  // Incomplete custom decisions profile rejects non-guide dual mode, but allows guide mode.
+  const incompleteDecisions = loadConfig(devNull, {
+    DEEPSEEK_API_KEY: 'deep-secret',
+    SKYDIVE_DUAL_DECIDER: 'decisions',
+  })
+  assert.throws(
+    () => configureExecution({ mode: 'vision', modelSlot: 'deepseek', brain: 'dual' }, incompleteDecisions, buildDeciders(incompleteDecisions), true),
+    /双脑决策服务配置不完整/,
+  )
+  const guideSettings = configureExecution(
+    { mode: 'vision', modelSlot: 'deepseek', brain: 'dual', guide: true },
+    incompleteDecisions,
+    buildDeciders(incompleteDecisions),
+    true,
+  )
+  assert.equal(guideSettings.guide, true)
+  assert.equal(guideSettings.fastDecision, false)
+
+  // Explicit planner profile allows dual mode without a fastProvider.
+  const plannerConfig = loadConfig(devNull, {
+    DEEPSEEK_API_KEY: 'deep-secret',
+    SKYDIVE_DUAL_DECIDER: 'planner',
+  })
+  const plannerSettings = configureExecution(
+    { mode: 'vision', modelSlot: 'deepseek', brain: 'dual' },
+    plannerConfig,
+    buildDeciders(plannerConfig),
+    true,
+  )
+  assert.equal(plannerSettings.brain, 'dual')
+  assert.equal(plannerSettings.fastDecision, false)
+
+  // configureExecution forwards runtime gates so SKYDIVE_AX_TREE=0 and non-macOS always disable axTree.
+  const axEnabled = configureExecution(
+    { desktop: true, mode: 'vision', modelSlot: 'deepseek', brain: 'single', axTree: true, incremental: true, continuous: true, prelocate: true },
+    plannerConfig,
+    buildDeciders(plannerConfig),
+    true,
+    { platform: 'darwin', env: {} },
+  )
+  assert.equal(axEnabled.axTree, true)
+  assert.equal(axEnabled.incremental, false)
+  assert.equal(axEnabled.continuous, false)
+  assert.equal(axEnabled.prelocate, false)
+
+  const axBlocked = configureExecution(
+    { desktop: true, mode: 'vision', modelSlot: 'deepseek', brain: 'single', axTree: true },
+    plannerConfig,
+    buildDeciders(plannerConfig),
+    true,
+    { platform: 'darwin', env: { SKYDIVE_AX_TREE: '0' } },
+  )
+  assert.equal(axBlocked.axTree, false)
 })

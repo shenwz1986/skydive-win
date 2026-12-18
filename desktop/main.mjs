@@ -1,42 +1,47 @@
 import { createHash } from 'node:crypto'
 import { appendFileSync, writeFileSync } from 'node:fs'
-import { delay, ocrTarget } from '../src/actions.mjs'
-import { checkReplan, checkRisk, confirmListSelection, stepEvidence, createDecider, decideSpeech, decisionReviewer, expectedEffect, routeSpeech } from './dual-brain.mjs'
-import { decisionProvider, developmentDecisions } from './decision-provider.mjs'
+import { delay, isAxClick, lowRiskClick, observedLabel, ocrTarget, toPoint } from '../src/actions.mjs'
+import { checkReplan, checkRisk, confirmListSelection, stepEvidence, decideSpeech, decisionReviewer, expectedEffect, riskReview, routeSpeech } from './dual-brain.mjs'
+import { buildDeciders, configureExecution, developmentDecisions } from './decision-provider.mjs'
 import { DuplexPreview } from './duplex-preview.mjs'
 import { speechEvidence, SpeechTurns } from './duplex.mjs'
 import { IncrementalPlan, speechRoute, VoiceOnset } from './incremental.mjs'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import { join, dirname } from 'node:path'
-import { execFile } from 'node:child_process'
+import { execFile, spawn } from 'node:child_process'
+import { once } from 'node:events'
+import { createInterface } from 'node:readline'
 import { promisify } from 'node:util'
 import { createSetup } from './setup.mjs'
 import { probeConnection } from './probe.mjs'
 import { SpeechPool } from './speech-pool.mjs'
 import electron from 'electron'
-import { viewport } from '../src/viewport.mjs'
+import { clearPanelPosition, viewport } from '../src/viewport.mjs'
 import { canvasGoal, canvasGoalMet, paletteNames } from '../src/canvas-state.mjs'
 import { Session, defaults } from '../src/session.mjs'
 import { StalePlan } from '../src/planning-turn.mjs'
-import { snapshot, visualEvidence, compareEvidence, inspectTarget, selectionPanels, revalidateAction } from './capture.mjs'
+import { snapshot, snapshotWithMeta, visualEvidence, compareEvidence, inspectTarget, isTargetStable, selectionPanels, revalidateAction } from './capture.mjs'
+import { captureDesktopSample, createAxCollector, observeDesktopFrame } from './ax.mjs'
 import { VisualStream } from './visual-stream.mjs'
 import { watchPlanning } from './planning-watch.mjs'
-import { VoiceFlow, literalClicks } from './voice-flow.mjs'
+import { VoiceFlow, awaitingReplacement, literalClicks } from './voice-flow.mjs'
 import { cancelled, unfinished, voiceLabel } from './voice-intent.mjs'
 import { Control } from './control.mjs'
 import { defaultVisionSlot, loadConfig, modelMenu, selectModel } from './config.mjs'
 import { createOcrReader, resolveLabel } from './ocr.mjs'
 import { screenRows, textPlan } from './text-model.mjs'
-import { executionSettings, nativePlanner as createNativePlanner, visualReviewer } from './native-route.mjs'
+import { nativePlanner as createNativePlanner, supportsAxTree, verifyScreenGoal, visualReviewer } from './native-route.mjs'
 import { landmarks } from './landmarks.mjs'
 import { indexDeepSeek } from './deepseek-vision.mjs'
 import { ControlIndex } from './control-index.mjs'
-import { createGoalVerifier, nativeGoalVerifier, planWithGoalCheck, requiresSave } from './goal-check.mjs'
+import { planWithGoalCheck, requiresSave } from './goal-check.mjs'
 import { MAC_SETTINGS_URLS, runDoctor } from './doctor.mjs'
 import { modelFiles } from './speech.mjs'
 import { startBridge } from './bridge.mjs'
+import { createUpdater } from './updater.mjs'
 import { claimSingleInstance, revealWindow } from './single-instance.mjs'
 import { RealtimeScreenPlanner } from './realtime-video.mjs'
+import { sameWindowUrl, shortcutCandidates, shouldMinimizeOnClose } from './window-policy.mjs'
 
 const { app, BrowserWindow, Menu, globalShortcut, ipcMain, screen, shell, systemPreferences } = electron
 const screenshotSize = (frame) => electron.nativeImage.createFromDataURL(frame).getSize()
@@ -44,13 +49,25 @@ const nativePlanner = (slot, provider) => createNativePlanner(slot, provider, sc
 const root = dirname(dirname(fileURLToPath(import.meta.url)))
 const base = loadConfig(join(root, '.env'))
 const development = await developmentDecisions(base, app.isPackaged)
-const goalVerifier = createGoalVerifier(base, development)
-const fastProvider = decisionProvider(base, development)
-const fastDecider = fastProvider && createDecider(fastProvider, fetch, timing)
-const fastGoalVerifier = fastProvider && nativeGoalVerifier(fastProvider)
 let config = base,
+  deciders,
+  goalVerifier,
+  fastProvider,
+  fastDecider,
+  fastGoalVerifier,
   setup,
+  updater,
   installing = false
+
+function syncDeciders(next = config) {
+  config = next
+  deciders = buildDeciders(config, { base, development, timing })
+  goalVerifier = deciders.goalVerifier
+  fastProvider = deciders.fastProvider
+  fastDecider = deciders.fastDecider
+  fastGoalVerifier = deciders.fastGoalVerifier
+}
+syncDeciders(base)
 const index = join(root, 'ui/index.html')
 const winURL = pathToFileURL(index).href
 const prefs = (file) => ({
@@ -66,6 +83,7 @@ let selecting = null
 let win,
   overlay,
   control,
+  axCollector,
   bridge,
   geometry,
   shortcut = '',
@@ -74,6 +92,8 @@ const primaryInstance = claimSingleInstance(app, () => revealWindow(win))
 const speech = new SpeechPool()
 const ocr = createOcrReader()
 let mic = false,
+  testingMic = false,
+  standby = false,
   openedMicAt = -Infinity,
   utteranceId = 0,
   onset,
@@ -129,73 +149,90 @@ function timing(stage, start) {
     console.info('timing', stage, Math.round(performance.now() - start))
 }
 
+function getAxCollector() {
+  if (!control || !session.config.axTree || !supportsAxTree()) return null
+  if (!axCollector) axCollector = createAxCollector()
+  return axCollector
+}
+
 // Only a digest crosses the observation boundary. Never cache a previous frame as new evidence.
 const digest = (value) => createHash('sha256').update(value).digest('hex')
 async function observeFrame(task, signal, compact) {
   let after = task.inputAt ?? -Infinity
   const previous = task.history.at(-1)
-  // The watcher and pre-dispatch checks need evidence in all desktop modes.
-  // Keep the stronger post-click effect requirement on its original routes.
-  const checking = task.priorEvidence && previous?.name === 'click' && !task.config.localOcr &&
-    (task.flow || task.config.brain === 'dual')
+  const provider = task.config.mode === 'vision' ? selectModel(config, task.config.modelSlot) : null
+  const checking =
+    task.priorEvidence &&
+    previous?.name === 'click' &&
+    !task.config.localOcr &&
+    (task.flow || task.config.brain === 'dual' || isAxClick(previous))
   const literal = checking && !task.flow && !requiresSave(task.goal) && literalClicks(task)
-  let evidence,
-    relevant = !checking
-  const frame = await task.observeAfterInput(
-    async () => {
-      const frame = await recentImage(signal, compact, after)
-      // An unchanged retry may bypass sufficient(). Do not attribute a
-      // transient pressed-state frame to a later, reverted observation.
-      evidence = undefined
-      relevant = !checking
-      task.targetUpdated = false
-      after = performance.now()
-      // A cleared canvas preview can survive for one compositor frame. Read
-      // again only on mismatch. Reuse still requires an exact digest match.
-      const draft = !control && currentDraft(task)
-      if (draft?.route === 'vision' && draft.job?.target && draft.job.scene !== digest(frame))
-        return image(signal, compact)
-      return frame
-    },
+  return observeDesktopFrame({
+    task,
+    signal,
+    compact,
+    hasControl: !!control,
     digest,
-    (sample) => {
-      if (!checking) return true
-      evidence = targets.describeFrame(sample)
-      const change = compareEvidence(task.priorEvidence, evidence, previous, {
-        allowListUpdate: task.flow
-          ? !task.flow.tail && task.flow.index < task.flow.units.length
-          : task.history.length < (literal?.length ?? 0),
+    describeFrame: (sample) => targets.describeFrame(sample),
+    allowListUpdate: task.flow
+      ? !task.flow.tail && task.flow.index < task.flow.units.length
+      : task.history.length < (literal?.length ?? 0),
+    allowDistantChange: Boolean(control && task.config.fastDecision && !task.voice && !task.flow && !literal),
+    earlyCheckWait: Boolean(task.config.fastDecision && (literal || task.flow?.sequence || task.flow?.started)),
+    canRecordAx: () => Boolean(control && task.config.axTree && session.config.axTree && supportsAxTree()),
+    async captureSample() {
+      const sample = await captureDesktopSample({
+        task,
+        provider,
+        signal,
+        compact,
+        recentImage: async (sig, cmp) => {
+          const frame = await recentImage(sig, cmp, after)
+          after = performance.now()
+          const draft = !control && currentDraft(task)
+          if (draft?.route === 'vision' && draft.job?.target && draft.job.scene !== digest(frame))
+            return image(sig, cmp)
+          return frame
+        },
+        captureWithMeta: async (sig, cmp) => {
+          control.assertDisplay()
+          const meta = await snapshotWithMeta(electron, control, win, session.config.region, sig, cmp)
+          after = performance.now()
+          return meta
+        },
+        focusToken,
+        getPanelBounds: () => win.getBounds(),
+        getArea: () => control.area,
+        getDisplay: () => control.display,
+        assertDisplay: () => control.assertDisplay(),
+        getAxCollector,
       })
-      relevant = change.relevant
-      task.targetUpdated = change.target
-      // The first compositor frame can be a pressed button with the old
-      // page still underneath. Use the existing bounded second observation
-      // before binding another request to that in-between state.
-      if (task.config.fastDecision && (literal || task.flow?.sequence || task.flow?.started) &&
-          performance.now() - task.inputAt < 100) return false
-      return relevant
+      return sample
     },
-  )
-  if (checking && !relevant) {
-    const { flow } = task
-    const ack = executedActions.get(task.activity)
-    const completed = flow?.ended && flow.sequence && !flow.tail && flow.index === flow.units.length
-      ? flow.completed.at(-1)
-      : literal && literal.length === task.history.length && ack?.scene?.literalIndex === literal.length - 1
-        ? literal.at(-1) : null
-    if (!task.config.fastDecision || ack?.action !== previous || !completed?.label ||
-        completed.gesture !== 'click' || completed.desired || requiresSave(task.goal) ||
-        !compareEvidence(task.priorEvidence, evidence, previous, { allowListUpdate: true }).relevant)
-      throw Error('未能确认目标变化，请检查屏幕')
-    task.verifySelection = completed.label
-  }
-  if (control && !task.config.guide) {
-    const next = evidence || targets.describeFrame(frame)
-    if (!next) throw Error('屏幕帧已过期，请重新下令')
-    task.recordEvidence(next)
-    task.observedEvidence = next
-  }
-  return frame
+    fallbackCheck(evidence, prev) {
+      const { flow } = task
+      const ack = executedActions.get(task.activity)
+      const completed =
+        flow?.ended && flow.sequence && !flow.tail && flow.index === flow.units.length
+          ? flow.completed.at(-1)
+          : literal && literal.length === task.history.length && ack?.scene?.literalIndex === literal.length - 1
+            ? literal.at(-1)
+            : null
+      if (
+        !task.config.fastDecision ||
+        ack?.action !== prev ||
+        !completed?.label ||
+        completed.gesture !== 'click' ||
+        completed.desired ||
+        requiresSave(task.goal) ||
+        !compareEvidence(task.priorEvidence, evidence, prev, { allowListUpdate: true }).relevant
+      ) {
+        return false
+      }
+      task.verifySelection = completed.label
+      return true
+    },
+  })
 }
 
 const focusToken = () => control && (win.isFocused() ? control.target : control.driver.foreground())
@@ -422,7 +459,8 @@ async function decisionScene(task, frame, signal, tagged = false) {
   const save = requiresSave(task.goal)
   // A spoken sequence already binds every step to a fresh screenshot.
   // Do not rescan the first clause's label before each later step.
-  const shouldRead = control && !tagged && (save || (!task.flow?.sequence && !task.flow?.started && voiceLabel(task.goal)))
+  const shouldRead = control && !tagged &&
+    (save || task.distantChange || (!task.flow?.sequence && !task.flow?.started && voiceLabel(task.goal)))
   const readSignal = shouldRead && AbortSignal.any([signal, AbortSignal.timeout(700)])
   const labels = shouldRead ? await ocr.scan(frame, readSignal, config.ocrLang).catch(() => null) : null
   signal.throwIfAborted()
@@ -434,17 +472,23 @@ async function decisionScene(task, frame, signal, tagged = false) {
     hasAnnotations: controls.hasAnnotations,
     focusedTarget: controls.focusedTarget,
   } : {
-    ...(save && { ocrRows: labels?.length ? screenRows(labels).map((row) => row.map(([, text]) => text)) : [] }),
+    ...((save || labels?.length && task.distantChange) && {
+      ocrRows: screenRows(labels ?? []).map((row) => row.map(([, text]) => text)),
+    }),
   }
   return { frame, state, controls, labels, evidence: task.observedEvidence ?? visualEvidence(electron.nativeImage, frame) }
 }
 
-async function planNativeDual(task, scene, run, signal, retried = false) {
+async function planNativeDual(task, scene, native, signal, retried = false) {
   const previous = executedActions.get(task.activity)
   const effect = previous && expectedEffect(previous.action)
   const observation = effect && stepEvidence({ action: previous.action, effect, before: previous.scene, current: scene })
-  const plan = (requestSignal, stepFeedback) =>
-    run(stepFeedback ? { ...task, stepFeedback } : task, scene.frame, requestSignal)
+  const plan = (requestSignal, stepFeedback = task.stepFeedback) =>
+    task.streamActions(
+      (onStreamAction, generation) => native({ ...task, stepFeedback, onStreamAction }, scene.frame, generation),
+      requestSignal,
+      !!previous,
+    )
   const visibleState = {
     ...scene.state,
     ...(previous && { lastAction: previous.action.name }),
@@ -462,10 +506,13 @@ async function planNativeDual(task, scene, run, signal, retried = false) {
     decisionScenes.set(task.activity, updated)
     next.controls = updated.controls ?? undefined
     bindReview(next, frame)
-    return planNativeDual(next, updated, run, requestSignal, true)
+    return planNativeDual(next, updated, native, requestSignal, true)
   }
   return planWithGoalCheck({
     verifier: fastGoalVerifier, task, visibleState, image: scene.frame, plan, signal,
+    fallback: control && !task.voice && !task.flow
+      ? (requestSignal) => verifyScreenGoal(native, task, scene, requestSignal)
+      : undefined,
     outcome: previous && { observation, effect, retry, retried },
   })
 }
@@ -596,12 +643,31 @@ const host = {
   timing,
   finishTask: finishRealtimeTask,
   focusToken,
+  focusName: (focus) => control?.driver.focusName?.(focus),
+  async openAddress({ url, edge }, signal) {
+    signal.throwIfAborted()
+    try {
+      if (!edge || process.platform === 'win32') {
+        await shell.openExternal(edge ? 'microsoft-edge:' + url : url)
+      } else if (process.platform === 'darwin') {
+        await promisify(execFile)('/usr/bin/open', ['-b', 'com.microsoft.edgemac', url], { signal, timeout: 10000 })
+      } else {
+        const browser = spawn('/usr/bin/microsoft-edge', [url], { detached: true, stdio: 'ignore' })
+        await once(browser, 'spawn')
+        browser.unref()
+      }
+    } catch {
+      signal.throwIfAborted()
+      throw Error(edge ? '无法打开 Microsoft Edge，请检查是否已安装' : '无法打开默认浏览器')
+    }
+  },
   watchPlanning({ frame, compact, initialFocus, ...options }) {
     // Local only. Reuse the speech sampler when active, but require each
     // acquisition to start after the check. Never start a second video feed.
     const baseline = options.baseline ?? targets.describeFrame(frame)
     return watchPlanning({
       ...options,
+      intervalMs: stream.active ? 100 : 350,
       initialFocus: initialFocus === undefined ? focusToken() : initialFocus,
       focus: focusToken,
       baseline,
@@ -628,20 +694,28 @@ const host = {
   clearPreview() {
     mark({ name: 'clearPreview' })
   },
+  hitTest(request, signal) {
+    if (!control || !session.config.axTree || !supportsAxTree() || !axCollector) {
+      return Promise.resolve({ ok: false, reason: 'ax_unavailable' })
+    }
+    return axCollector.hitTest({ ...request, excludePid: process.pid }, signal)
+  },
   async recheck(before, a, signal, compact) {
     mark({ name: 'clearPreview' })
+    await dodgePanelFor(a, signal)
     // Approval may have been open for minutes. Clear the overlay, acquire
     // a fresh frame after approval, and fail closed if the target moved.
     // Do not start a new video stream underneath the approval marker.
     // A cached compositor frame may still contain our own overlay.
     session.update('thinking', '正在核对目标…', { checkingTarget: true })
+    const strict = !!(a.messageReview || a.review || isAxClick(a))
     for (const ms of [36, 115, 160]) {
       await new Promise((resolve) => setTimeout(resolve, ms))
       signal.throwIfAborted()
       const frame = await image(signal, compact)
       signal.throwIfAborted()
       const current = visualEvidence(electron.nativeImage, frame)
-      if (inspectTarget(before, current, a)) return
+      if (strict ? inspectTarget(before, current, a) : isTargetStable(before, current, a)) return
       if (process.env.SKYDIVE_TIMINGS === '1') {
         const beforeOk = inspectTarget(before, before, a),
           afterOk = inspectTarget(current, current, a)
@@ -650,19 +724,21 @@ const host = {
     }
     throw new StalePlan('target')
   },
-  async assessAction(a, task, signal) {
+  async assessAction(a, task, signal, groupKeyboard) {
     const scene = decisionScenes.get(task.activity)
     if (!scene) throw Error('没有当前界面，已取消操作')
-    if (a.name === 'click' && scene.labels?.length) {
+    if (a.name === 'click' && !a[ocrTarget] && scene.labels?.length) {
       const matching = scene.labels.filter((b) =>
         Math.abs(a.x - b.x) <= b.width / 2 && Math.abs(a.y - b.y) <= b.height / 2,
       )
-      if (matching.length === 1) a[ocrTarget] = matching[0].text
+      if (matching.length === 1) a[observedLabel] = matching[0].text
     }
     const risk = await (task.reviewer?.preparedRisk?.(a, scene) ??
       checkRisk(fastDecider, { action: a, scene, signal, activity: task.activity }))
     signal.throwIfAborted()
-    if (risk !== 'low' && !a.review) a.review = fastProvider.name + (risk === 'needs_review' ? ' · 需确认' : ' · 风险待确认')
+    const reason = riskReview(a, risk, fastProvider.name, groupKeyboard)
+    if (reason) a.review = reason
+    if (a.name === 'click' && risk === 'low') a[lowRiskClick] = true
     return a
   },
   async revalidatePlan(a, task, signal) {
@@ -869,25 +945,41 @@ const host = {
     }
     const inference = performance.now()
     const native = nativePlanner(task.config.modelSlot, provider)
-    const plan = (request, snapshot, requestSignal) =>
-      request.streamActions(
-        (onStreamAction, generation) => native({ ...request, onStreamAction }, snapshot, generation),
-        requestSignal,
-        !!scene && executedActions.has(task.activity),
-      )
-    const view = { ...task, controls: control ? undefined : (scene?.controls ?? geometry) }
+    const axContext = control && task.config.axTree && !scene ? task.axContext : null
+    const view = {
+      ...task,
+      controls: control ? undefined : (scene?.controls ?? geometry),
+      axContext: axContext ?? undefined,
+    }
     const actions = scene
-      ? await planNativeDual(view, scene, plan, signal)
-      : await plan(view, frame, signal)
+      ? await planNativeDual(view, scene, native, signal)
+      : await task.streamActions(
+          (onStreamAction, generation) => native({ ...view, onStreamAction }, frame, generation),
+          signal,
+        )
     timing('inference', inference)
     return actions
   },
-  async perform(a, cfg, signal, assertFocus, beforePress) {
+  async perform(a, cfg, signal, assertFocus, beforePress, verifyAx) {
     const started = performance.now()
     if (cfg.desktop) {
       if (!control) throw Error('桌面控制已退出')
       mark({ name: 'clearPreview' })
-      await control.perform(a, cfg, signal, assertFocus, beforePress)
+      await dodgePanelFor(a, signal)
+      if (process.platform === 'darwin' && a.messageReview && win.isFocused() && control.target) {
+        await control.restore(signal)
+      }
+      await control.perform(a, cfg, signal, assertFocus, beforePress, verifyAx)
+      if (cfg.mode === 'vision' && !cfg.guide && !session.task?.voice && !session.task?.flow) {
+        const settleMs =
+          a.name === 'type' || (a.name === 'key' && (a.key === 'primary+k' || a.key === 'primary+f'))
+            ? 260
+            : a.name === 'click' || a.name === 'move' || a.name === 'rightClick'
+              ? 220
+              : 0
+        // Give desktop UI transitions, search popovers and dropdown results a brief window to paint.
+        if (settleMs) await delay(settleMs, signal)
+      }
       if (stream.active) stream.invalidate()
       timing(a.name, started)
       return
@@ -962,7 +1054,7 @@ const turns = new SpeechTurns({
       if (!final) {
         // Debounce unstable ASR, keeping local previews and stopping signals
         // independent of the remote service.
-        if (unfinished(text) || cancelled(text)) return 'unknown'
+        if (unfinished(text) || cancelled(text) || awaitingReplacement(text)) return 'unknown'
         await delay(120, signal)
       }
       const input = speechEvidence({
@@ -1047,7 +1139,7 @@ const turns = new SpeechTurns({
     })
   },
   incomplete: (turn) => {
-    if (turn.assess) send('transcript', { text: '请再说一遍，或输入完整指令', final: true })
+    if (turn.assess) send('transcript', { text: '请再说一遍，或输入完整指令', final: true, hint: true })
     else session.stop('指令不完整，请补充')
   },
   timing,
@@ -1061,7 +1153,7 @@ const turns = new SpeechTurns({
     if (route === 'resume') return session.resume()
     if (route === 'unknown') {
       send('voiceStage', '')
-      send('transcript', { text: '请再说一遍，或输入完整指令', final: true })
+      send('transcript', { text: '请再说一遍，或输入完整指令', final: true, hint: true })
       return
     }
     const draft = turns.current?.draft
@@ -1079,6 +1171,7 @@ const turns = new SpeechTurns({
 })
 
 function stopMic() {
+  testingMic = false
   targets.clear()
   stream.stop()
   if (session.task?.flow && session.controller) session.stop()
@@ -1103,6 +1196,10 @@ function dispose() {
   stopMic()
   speech.close()
   session.forget()
+  if (axCollector) {
+    void axCollector.close()
+    axCollector = null
+  }
   control?.close()
   control = null
   if (overlay && !overlay.isDestroyed()) overlay.destroy()
@@ -1116,7 +1213,8 @@ function closeSession() {
     dispose()
     session.config = { ...defaults }
     send('configured', session.config)
-    win.hide()
+    if (shouldMinimizeOnClose(process.platform, shortcut, voiceShortcut)) win.minimize()
+    else win.hide()
   }
 }
 
@@ -1185,19 +1283,34 @@ async function chooseRegion(language) {
   }
 }
 
-function makePanel() {
-  const { bounds, workArea } = screen.getPrimaryDisplay()
+async function dodgePanelFor(a, signal) {
+  if (!control || !win || win.isDestroyed() || a.x == null || isAxClick(a)) return
+  const points = [toPoint(a, control.area)]
+  if (a.x2 != null) points.push(toPoint({ x: a.x2, y: a.y2 }, control.area))
+  const next = clearPanelPosition(win.getBounds(), points, control.display.workArea)
+  if (!next) return
+  win.setPosition(next.x, next.y)
+  await delay(70, signal)
+}
+
+function positionPanel(height) {
+  const { workArea } = screen.getPrimaryDisplay()
   const width = Math.min(510, workArea.width)
   win.setMinimumSize(300, 60)
   win.setResizable(false)
   win.setAlwaysOnTop(true, 'floating')
   win.setVisibleOnAllWorkspaces(true, { visibleOnFullScreen: true })
   win.setBounds({
-    x: workArea.x + Math.round((workArea.width - width) / 2),
+    x: workArea.x + Math.max(0, workArea.width - width - 16),
     y: workArea.y + 14,
     width,
-    height: 144,
+    height: Math.min(height, workArea.height),
   })
+}
+
+function makePanel() {
+  standby = false
+  positionPanel(144)
   overlay = new BrowserWindow({
     ...control.area,
     frame: false,
@@ -1217,6 +1330,7 @@ function makePanel() {
 }
 
 function makeStudio() {
+  standby = false
   const area = screen.getPrimaryDisplay().workArea
   const width = Math.min(1120, area.width)
   const height = Math.min(820, area.height)
@@ -1233,15 +1347,7 @@ function makeStudio() {
 }
 
 async function configure(options, notify = true) {
-  const settings = executionSettings(options, config, !!goalVerifier, !!fastDecider)
-  if (app.isPackaged && ((settings.brain === 'dual' && ['proxy', 'jev-proxy'].includes(base.dualDecider)) ||
-      (options.verifyGoal && base.goalDecider === 'jev-proxy')))
-    throw Error('安装版不支持内部决策代理。使用 Jev 请选择 jev 并设置 TYPESAFE_API_KEY')
-  if (settings.brain === 'dual' && base.dualDecider === 'jev' && !fastProvider)
-    throw Error('请设置 TypeSafe 官方密钥 TYPESAFE_API_KEY 或 JEV_API_KEY 后重启')
-  if (settings.brain === 'dual' && !settings.guide && !fastProvider && base.dualDecider !== 'planner' &&
-      !(base.dualDecider === 'valen' && !base.valenUrl))
-    throw Error('双脑决策服务配置不完整，请检查 SKYDIVE_DUAL_DECIDER、模型地址和密钥')
+  const settings = configureExecution(options, config, deciders, app.isPackaged)
   const { region } = settings
   if (region) {
     const d = screen.getPrimaryDisplay()
@@ -1262,13 +1368,20 @@ async function configure(options, notify = true) {
         region,
         overlay: mark,
         locate: host.locate,
+        focus: (id) => session.observeFocus(id),
         escape: () => {
           if (!selecting) {
             stopMic()
             session.escape()
           }
         },
-        user: ({ onPanel, changedFocus }) => {
+        user: ({ onPanel, changedFocus, moved }) => {
+          // The OS is opening an explicit URL. There is no pending pointer or
+          // keyboard input for physical mouse movement to take over.
+          if (session.task?.navigation) return
+          // Ignore trackpad micro-jitter and in-panel cursor movement while only
+          // waiting for the model (no cursor or keyboard input is executing yet).
+          if (session.state.phase === 'thinking' && !changedFocus && (onPanel || (moved ?? Infinity) <= 4)) return
           if (
             session.state.phase !== 'review' ||
             changedFocus ||
@@ -1286,6 +1399,7 @@ async function configure(options, notify = true) {
       makePanel()
     } else if (wasDesktop) makeStudio()
     session.config = settings
+    if (settings.axTree) getAxCollector()?.warmup()
   } catch (e) {
     dispose()
     makeStudio()
@@ -1342,7 +1456,8 @@ async function startMic(inStudio = false) {
 
 function permissionHandlers() {
   const profile = win.webContents.session
-  const audioOnly = (wc, permission) => wc === win.webContents && permission === 'media' && mic
+  const audioOnly = (wc, permission, _origin, details) =>
+    wc === win.webContents && permission === 'media' && (mic || testingMic) && details?.mediaType !== 'video'
   profile.setPermissionCheckHandler(audioOnly)
   profile.setPermissionRequestHandler((wc, permission, callback, details) => {
     callback(!!(audioOnly(wc, permission) && details.mediaTypes?.every((t) => t === 'audio')))
@@ -1350,8 +1465,11 @@ function permissionHandlers() {
 }
 
 function capabilities() {
+  const axSupported = supportsAxTree()
   return {
     connection: setup.status(),
+    standby,
+    updater: updater ? updater.status() : null,
     canInstallVoice: !config.voicePath,
     mode: session.config.mode,
     settings: session.config,
@@ -1363,6 +1481,11 @@ function capabilities() {
     hotkey: shortcut,
     voiceHotkey: voiceShortcut,
     platform: process.platform,
+    axTree: {
+      supported: axSupported,
+      disabledByEnv: process.env.SKYDIVE_AX_TREE === '0',
+      trusted: axSupported ? Boolean(systemPreferences.isTrustedAccessibilityClient?.(false)) : false,
+    },
   }
 }
 
@@ -1372,7 +1495,7 @@ function register() {
     !win.isDestroyed() &&
     e.sender === win.webContents &&
     e.senderFrame === win.webContents.mainFrame &&
-    e.senderFrame.url === winURL
+    sameWindowUrl(e.senderFrame.url, winURL)
   ipcMain.on('reply', (e, id, value) => {
     if (valid(e)) requests.get(id)?.(value)
   })
@@ -1395,9 +1518,36 @@ function register() {
       switch (op) {
         case 'boot':
           return capabilities()
+        case 'expand':
+          if (standby) makeStudio()
+          break
+        case 'testMic':
+          // The volume meter runs locally. Keep the PCM / speech planner gate closed.
+          testingMic = data === true && !mic && !control
+          return testingMic
+        case 'permissions':
+          if (process.platform === 'darwin') return {
+            accessibility: systemPreferences.isTrustedAccessibilityClient(false),
+            screen: systemPreferences.getMediaAccessStatus('screen') === 'granted',
+          }
+          break
         case 'doctor':
           return await runDoctor({ systemPreferences, config })
+        case 'checkUpdate':
+          return await updater.check()
+        case 'setAutoUpdate':
+          return updater.setAutoCheck(Boolean(data))
+        case 'applyUpdate': {
+          if (control || selecting || session.controller) throw Error('请先退出桌面控制')
+          const outcome = await updater.apply()
+          if (outcome?.action === 'openExternal' && outcome.url) await shell.openExternal(outcome.url)
+          return updater.status()
+        }
         case 'openSettings':
+          if (process.platform === 'win32' && data === 'microphone')
+            await shell.openExternal('ms-settings:privacy-microphone')
+          if (process.platform === 'darwin' && Object.hasOwn(MAC_SETTINGS_URLS, data))
+            await shell.openExternal(MAC_SETTINGS_URLS[data])
           if (
             process.platform === 'darwin' &&
             typeof data === 'string' &&
@@ -1405,6 +1555,10 @@ function register() {
           ) {
             await shell.openExternal(data)
           }
+          break
+        case 'openApiKeys':
+          if (data === 'openai') await shell.openExternal('https://platform.openai.com/api-keys')
+          if (data === 'deepseek') await shell.openExternal('https://platform.deepseek.com/api_keys')
           break
         case 'reloadLanguage':
           if (control || selecting) return
@@ -1429,7 +1583,7 @@ function register() {
           if (op === 'saveConnection') setup.save(data)
           else if (op === 'unlockConnection') setup.unlock()
           else setup.clear()
-          config = setup.config
+          syncDeciders(setup.config)
           await configure({ ...defaults }, false)
           return capabilities()
         case 'installVoice':
@@ -1437,12 +1591,17 @@ function register() {
           if (!modelFiles()) {
             installing = true
             try {
-              await promisify(execFile)(process.execPath, [join(root, 'tools', 'voice-install.mjs')], {
+              const download = promisify(execFile)(process.execPath, [join(root, 'tools', 'voice-install.mjs')], {
                 env: { ...process.env, ELECTRON_RUN_AS_NODE: '1' },
                 windowsHide: true,
                 timeout: 900000,
                 maxBuffer: 4 * 1024 * 1024,
               })
+              createInterface({ input: download.child.stdout }).on('line', (line) => {
+                const match = /^已下载 (\d+\.\d MB(?: \d+%)?)$/.exec(line)
+                if (match) send('voiceProgress', match[1])
+              })
+              await download
               if (!modelFiles()) throw Error()
             } catch {
               throw Error('下载失败，请检查网络或镜像后重试')
@@ -1454,7 +1613,7 @@ function register() {
         case 'selectRegion':
           return await chooseRegion(data)
         case 'layout':
-          if (control && Number.isFinite(data)) {
+          if ((control || standby) && Number.isFinite(data)) {
             const area = screen.getPrimaryDisplay().workArea
             const bounds = win.getBounds()
             const height = Math.min(area.height, Math.max(82, Math.ceil(data)))
@@ -1541,7 +1700,14 @@ else app.whenReady().then(async () => {
     directory: app.getPath('userData'),
     base,
   })
-  config = setup.config
+  updater = createUpdater({
+    currentVersion: app.getVersion(),
+    directory: app.getPath('userData'),
+    isPackaged: app.isPackaged,
+    onStatus: (status) => send('updateStatus', status),
+    quit: () => app.quit(),
+  })
+  syncDeciders(setup.config)
   Menu.setApplicationMenu(
     process.platform === 'darwin'
       ? Menu.buildFromTemplate([{ role: 'appMenu' }, { role: 'editMenu' }, { role: 'windowMenu' }])
@@ -1558,18 +1724,23 @@ else app.whenReady().then(async () => {
     webPreferences: prefs('preload.cjs'),
   })
   restrict(win)
-  makeStudio()
+  const { source, unreadable } = setup.status()
+  // Size the window before first paint. Only explicit consent constructs Control or an overlay.
+  standby = !unreadable && (source === 'locked' || !!defaultVisionSlot(config))
+  if (standby) positionPanel(245)
+  else makeStudio()
   permissionHandlers()
   register()
-  for (const key of ['Control+Space', 'Control+Shift+Space']) {
+  const shortcuts = shortcutCandidates(process.platform)
+  for (const key of shortcuts.toggle) {
     if (
       globalShortcut.register(key, () => {
+        if (!win || win.isDestroyed() || selecting) return
         if (win.isVisible()) {
           closeSession()
-          win.hide()
+          if (win.isVisible()) win.hide()
         } else {
-          win.show()
-          win.focus()
+          revealWindow(win)
         }
       })
     ) {
@@ -1577,12 +1748,11 @@ else app.whenReady().then(async () => {
       break
     }
   }
-  for (const key of ['Alt+Space', 'Alt+Shift+Space']) {
+  for (const key of shortcuts.voice) {
     if (
       globalShortcut.register(key, () => {
         if (!win || win.isDestroyed() || selecting) return
-        if (!win.isVisible()) win.show()
-        win.focus()
+        revealWindow(win)
         send('voiceToggle')
       })
     ) {
@@ -1617,6 +1787,7 @@ else app.whenReady().then(async () => {
   })
   await win.loadFile(index)
   win.show()
+  updater.startSchedule()
   if (process.env.SKYDIVE_MCP_PORT && process.env.SKYDIVE_MCP_TOKEN?.trim()) {
     try {
       bridge = await startBridge({
@@ -1633,14 +1804,12 @@ else app.whenReady().then(async () => {
         },
         act: (actions, goal) => {
           if (!control) throw Error('请先开启桌面控制或桌面标注')
-          supersedeSpeech()
-          session.submitActions(actions, goal)
+          session.submitActions(actions, goal, { onAccepted: supersedeSpeech })
           return session.state
         },
         submit: (command) => {
           if (!control) throw Error('请先开启桌面控制或桌面标注')
-          supersedeSpeech()
-          session.submitLocalCommand(command)
+          session.submitLocalCommand(command, { onAccepted: supersedeSpeech })
           return session.state
         },
         stop: ({ clear }) => {
@@ -1656,6 +1825,7 @@ else app.whenReady().then(async () => {
 })
 app.on('window-all-closed', () => app.quit())
 app.on('will-quit', () => {
+  updater?.dispose()
   bridge?.close()
   globalShortcut.unregisterAll()
 })

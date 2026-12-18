@@ -1,6 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { readBoxes, mergeBoxes, recognize, tesseractEnv } from '../desktop/ocr.mjs'
+import { createOcrReader, readBoxes, mergeBoxes, recognize, tesseractEnv } from '../desktop/ocr.mjs'
+import { StalePlan } from '../src/planning-turn.mjs'
 import { screenRows, resolveTextActions, textPlan } from '../desktop/text-model.mjs'
 
 const sample =
@@ -15,22 +16,27 @@ test('resolved references stay bound to the observed controls', () => {
   assert.deepEqual(resolveTextActions(raw, targets), [{ name: 'click', x: 259, y: 658 }])
   assert.throws(() => resolveTextActions(raw, {}))
 })
-test('text planner sends labels only and never attaches a screen', async () => {
+test('text planner binds a reviewed send to the observed control using labels only', async () => {
+  const [box] = readBoxes(sample)
+  const messageReview = { recipient: 'Design team', text: 'Ready.' }
   const actions = await textPlan(
     { responses: 'https://example.invalid/v1/responses', token: 'test', model: 'deepseek-v4.1-flash' },
-    { goal: 'Save note', config: {}, memory: [], history: [] },
-    readBoxes(sample),
+    { goal: 'Send the draft to Design team', config: {}, memory: [], history: [] },
+    [{ ...box, text: 'Send' }],
     new AbortController().signal,
     async (url, options) => {
       assert.equal(url.pathname, '/v1/chat/completions')
       assert.equal(options.body.includes('image_url'), false)
-      assert.equal(JSON.parse(options.body).thinking.type, 'disabled')
+      const request = JSON.parse(options.body)
+      assert.equal(request.thinking.type, 'disabled')
+      assert.match(request.messages[0].content, /chat navigation are ordinary controls/)
       return Response.json({
-        choices: [{ message: { content: '{"actions":[{"name":"click","target":"t0"}]}' } }],
+        choices: [{ message: { content: JSON.stringify({ actions: [{ name: 'click', target: 't0', messageReview }] }) } }],
       })
     },
   )
-  assert.equal(actions[0].x, 259)
+  assert.equal(actions[0].x, box.x)
+  assert.deepEqual(actions[0].messageReview, messageReview)
 })
 
 test('DeepSeek reasons over an OCR revision and stays in fast mode on the practice canvas', async () => {
@@ -319,4 +325,198 @@ test('recognize spawns tesseract with windowsHide and sanitized env and guards n
     )
   }
   assert.equal(invoked, 0)
+})
+
+test('recognize decodes base64 once per call and reuses the Buffer across both OCR passes', async () => {
+  const rawBytes = Buffer.from('fake-jpeg-bytes-for-ocr-pass-reuse')
+  const dataUrl = `data:image/jpeg;base64,${rawBytes.toString('base64')}`
+  const pageOnly =
+    '1\t1\t0\t0\t0\t0\t0\t0\t800\t560\t-1\t\n5\t1\t5\t1\t1\t1\t400\t120\t80\t20\t96\tPublish'
+
+  const chunks = []
+  const fakeExec = (_file, args, _options, cb) => {
+    const mode = args[args.indexOf('--psm') + 1]
+    return {
+      stdin: {
+        on() {},
+        end(buf) {
+          chunks.push(buf)
+          queueMicrotask(() => cb(null, mode === '11' ? sample : pageOnly))
+        },
+      },
+    }
+  }
+
+  let base64Decodes = 0
+  const origFrom = Buffer.from
+  Buffer.from = function (...args) {
+    if (args[1] === 'base64') base64Decodes++
+    return origFrom.apply(this, args)
+  }
+  try {
+    const boxes = await recognize(dataUrl, new AbortController().signal, 'eng', { exec: fakeExec })
+    assert.equal(base64Decodes, 1)
+    assert.equal(chunks.length, 2)
+    assert.ok(Buffer.isBuffer(chunks[0]))
+    assert.equal(chunks[0], chunks[1])
+    assert.deepEqual(chunks[0], rawBytes)
+    assert.deepEqual(boxes, [
+      { text: 'Save note', x: 259, y: 658, width: 99, height: 23 },
+      { text: 'Publish', x: 550, y: 232, width: 100, height: 36 },
+    ])
+
+    // Passing a Buffer directly skips base64 decoding completely and passes it through.
+    chunks.length = 0
+    base64Decodes = 0
+    const directBoxes = await recognize(rawBytes, new AbortController().signal, 'eng', { exec: fakeExec })
+    assert.equal(base64Decodes, 0)
+    assert.equal(chunks.length, 2)
+    assert.equal(chunks[0], rawBytes)
+    assert.equal(chunks[1], rawBytes)
+    assert.deepEqual(directBoxes, boxes)
+  } finally {
+    Buffer.from = origFrom
+  }
+})
+
+test('recognize preserves abort and StalePlan reasons while keeping non-abort OCR failures intact', async () => {
+  const abortingExec = (_file, _args, options, cb) => {
+    options.signal.addEventListener(
+      'abort',
+      () => {
+        const err = new Error('The operation was aborted', { cause: options.signal.reason })
+        err.name = 'AbortError'
+        err.code = 'ABORT_ERR'
+        cb(err)
+      },
+      { once: true },
+    )
+    return { stdin: { on() {}, end() {} } }
+  }
+
+  // 1. Default abort rejects with AbortError, not "Local OCR unavailable".
+  const ac = new AbortController()
+  const abortedRead = recognize('data:image/png;base64,AAAA', ac.signal, 'eng', { exec: abortingExec })
+  ac.abort()
+  await assert.rejects(abortedRead, { name: 'AbortError' })
+
+  // 2. StalePlan abort reason survives recognize() and createOcrReader().scan() verbatim.
+  const stale = new StalePlan('focus')
+  const turn = new AbortController()
+  const reader = createOcrReader((image, signal, lang) => recognize(image, signal, lang, { exec: abortingExec }))
+  const staleRead = reader.scan('data:image/png;base64,AAAA', turn.signal, 'eng')
+  turn.abort(stale)
+  await assert.rejects(staleRead, (err) => {
+    assert.equal(err, stale)
+    assert.ok(err instanceof StalePlan)
+    assert.equal(err.reason, 'focus')
+    return true
+  })
+
+  // 3. A callback completing with output after abort still rejects with signal.reason.
+  const late = new AbortController()
+  const lateCallbacks = []
+  const lateExec = (_file, _args, _options, cb) => {
+    lateCallbacks.push(cb)
+    return { stdin: { on() {}, end() {} } }
+  }
+  const lateRead = recognize('data:image/png;base64,AAAA', late.signal, 'eng', { exec: lateExec })
+  late.abort(new StalePlan('body'))
+  for (const cb of lateCallbacks) cb(null, sample)
+  await assert.rejects(lateRead, (err) => err instanceof StalePlan && err.reason === 'body')
+
+  // 4. Genuine tesseract failures on a live signal still report Local OCR unavailable.
+  const failingExec = (_file, _args, _options, cb) => {
+    queueMicrotask(() => cb(Object.assign(new Error('spawn tesseract ENOENT'), { code: 'ENOENT' })))
+    return { stdin: { on() {}, end() {} } }
+  }
+  await assert.rejects(
+    recognize('data:image/png;base64,AAAA', new AbortController().signal, 'eng', { exec: failingExec }),
+    /Local OCR unavailable/,
+  )
+})
+
+test('text planner handles fenced JSON edits, array content blocks, unique label punctuation, and optional-param fallback', async () => {
+  const labels = [
+    { text: 'Note Title:', x: 200, y: 120, width: 80, height: 20 },
+    { text: 'Event Name *', x: 200, y: 200, width: 90, height: 20 },
+    { text: '|Summary', x: 200, y: 280, width: 70, height: 20 },
+  ]
+  const targets = Object.fromEntries(labels.map((b, i) => ['t' + i, b]))
+
+  // Markdown-fenced edit JSON resolves cleanly instead of falling back to parseResult and failing on unknown action "edit".
+  const fencedEdit = '```json\n{"actions":[{"name":"edit","label":"Note Title","text":"Architecture v2"}]}\n```'
+  const resolved = resolveTextActions(fencedEdit, targets, undefined, labels)
+  assert.deepEqual(resolved, [
+    { name: 'click', x: 200, y: 120 },
+    { name: 'key', key: 'primary+a' },
+    { name: 'type', text: 'Architecture v2' },
+  ])
+
+  // Leading cursor pipe without space and trailing "*" also resolve uniquely.
+  const pipeResolved = resolveTextActions(
+    JSON.stringify({ actions: [{ name: 'edit', label: 'Summary', text: 'All green' }] }),
+    targets,
+    undefined,
+    labels,
+  )
+  assert.equal(pipeResolved[0].y, 280)
+
+  const starResolved = resolveTextActions(
+    JSON.stringify({ actions: [{ name: 'edit', label: 'Event Name', text: 'Q4' }] }),
+    targets,
+    undefined,
+    labels,
+  )
+  assert.equal(starResolved[0].y, 200)
+
+  // Duplicate punctuation-equivalent labels must still fail closed as ambiguous.
+  const dupLabels = [
+    { text: 'Name:', x: 200, y: 100, width: 60, height: 20 },
+    { text: 'Name *', x: 200, y: 200, width: 60, height: 20 },
+  ]
+  const dupTargets = Object.fromEntries(dupLabels.map((b, i) => ['t' + i, b]))
+  assert.throws(
+    () =>
+      resolveTextActions(
+        JSON.stringify({ actions: [{ name: 'edit', label: 'Name', text: 'Chris' }] }),
+        dupTargets,
+        undefined,
+        dupLabels,
+      ),
+    /找到多个相同的控件/,
+  )
+
+  // Array message content and single optional-parameter fallback on 400/422.
+  const bodies = []
+  const actions = await textPlan(
+    { responses: 'https://example.invalid/v1/responses', token: 'test', model: 'deepseek-v4.1-flash-1017' },
+    { goal: 'Set Note Title to Architecture v2', config: {}, memory: [], history: [] },
+    labels,
+    new AbortController().signal,
+    async (_url, init) => {
+      const parsed = JSON.parse(init.body)
+      bodies.push(parsed)
+      if (bodies.length === 1) {
+        return Response.json(
+          { error: { param: 'reasoning_effort', code: 'unsupported_parameter', message: 'Unknown parameter: reasoning_effort' } },
+          { status: 400 },
+        )
+      }
+      return Response.json({
+        choices: [
+          {
+            finish_reason: 'stop',
+            message: { content: [{ type: 'text', text: fencedEdit }] },
+          },
+        ],
+      })
+    },
+  )
+  assert.equal(bodies.length, 2)
+  assert.equal(bodies[0].reasoning_effort, 'none')
+  assert.equal(bodies[1].reasoning_effort, undefined)
+  assert.equal(actions[0].name, 'click')
+  assert.equal(actions[0].y, 120)
+  assert.equal(actions[2].text, 'Architecture v2')
 })

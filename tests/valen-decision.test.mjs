@@ -1,7 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { loadConfig, modelMenu, selectModel } from '../desktop/config.mjs'
-import { askValen, locateWithValen, planValen } from '../desktop/valen-decision.mjs'
+import { askValen, locateWithValen, planValen, queryValen } from '../desktop/valen-decision.mjs'
 import { createGoalVerifier, planWithGoalCheck } from '../desktop/goal-check.mjs'
 import { needsReview } from '../src/actions.mjs'
 import { Session } from '../src/session.mjs'
@@ -345,4 +345,250 @@ test('askValen blocks redirects, cancels error bodies, and locateWithValen rejec
       /bounding box/,
     )
   }
+})
+
+test('queryValen works without signal, defaults to fetch, cancels error bodies, and preserves aborts', async () => {
+  const provider = selectModel(loadConfig('/missing', {}), 'valen')
+  const payload = {
+    text: 'Check status',
+    questions: [{ name: 'ok', type: 'predicate', instructions: 'Ready?' }],
+  }
+
+  let seenInit
+  const ok = await queryValen(provider, payload, undefined, async (_url, init) => {
+    seenInit = init
+    return Response.json({ answers: [{ name: 'ok', type: 'predicate', probability: 0.9 }] })
+  })
+  assert.equal(seenInit.redirect, 'error')
+  assert.ok(seenInit.signal instanceof AbortSignal)
+  assert.equal(ok.answers[0].probability, 0.9)
+
+  // Default send falls back to global fetch cleanly when omitted.
+  const originalFetch = globalThis.fetch
+  globalThis.fetch = async () => Response.json({ answers: [{ name: 'ok', type: 'predicate', probability: 0.8 }] })
+  try {
+    const viaDefault = await queryValen(provider, payload)
+    assert.equal(viaDefault.answers[0].probability, 0.8)
+  } finally {
+    globalThis.fetch = originalFetch
+  }
+
+  // Error response body is cancelled on !res.ok.
+  let cancelled = false
+  const errBody = new ReadableStream({
+    pull(c) {
+      c.enqueue(new Uint8Array(8))
+    },
+    cancel() {
+      cancelled = true
+    },
+  })
+  await assert.rejects(
+    queryValen(provider, payload, undefined, async () => new Response(errBody, { status: 503 })),
+    /HTTP 503/,
+  )
+  assert.equal(cancelled, true)
+
+  // A failing body.cancel() does not mask the HTTP status error.
+  await assert.rejects(
+    queryValen(provider, payload, undefined, async () => ({
+      ok: false,
+      status: 502,
+      body: { cancel: async () => { throw Error('stream already closed') } },
+    })),
+    /HTTP 502/,
+  )
+
+  // Aborting during !res.ok cancellation or res.json() is never swallowed.
+  const abortOnError = new AbortController()
+  await assert.rejects(
+    queryValen(provider, payload, abortOnError.signal, async () => ({
+      ok: false,
+      status: 500,
+      body: {
+        cancel: async () => {
+          abortOnError.abort(new DOMException('cancelled', 'AbortError'))
+        },
+      },
+    })),
+    { name: 'AbortError' },
+  )
+
+  const abortOnJson = new AbortController()
+  await assert.rejects(
+    queryValen(provider, payload, abortOnJson.signal, async () => ({
+      ok: true,
+      json: async () => {
+        abortOnJson.abort()
+        throw new DOMException('aborted', 'AbortError')
+      },
+    })),
+    { name: 'AbortError' },
+  )
+
+  // Pre-aborted signal fails before invoking send.
+  const preAborted = new AbortController()
+  preAborted.abort()
+  let sent = 0
+  await assert.rejects(
+    queryValen(provider, payload, preAborted.signal, async () => {
+      sent++
+      return Response.json({ answers: [] })
+    }),
+    { name: 'AbortError' },
+  )
+  assert.equal(sent, 0)
+})
+
+test('askValen validates temperature, plain-object questions, abort propagation, and error body cancel', async () => {
+  const validQuestion = { name: 'ok', type: 'predicate', instructions: 'Ready?' }
+  const okResponse = () => Response.json({ answers: [{ name: 'ok', type: 'predicate', probability: 0.95 }] })
+
+  // Undefined temperature is omitted; finite values in [0, 2] including 0 are preserved.
+  const seenTemps = []
+  for (const temp of [undefined, 0, -0, 0.7, 2]) {
+    await askValen({
+      text: 'Status check',
+      questions: [validQuestion],
+      temperature: temp,
+      fetcher: async (_url, init) => {
+        const parsed = JSON.parse(init.body)
+        seenTemps.push(Object.hasOwn(parsed, 'temperature') ? parsed.temperature : 'omitted')
+        return okResponse()
+      },
+    })
+  }
+  assert.deepEqual(seenTemps, ['omitted', 0, 0, 0.7, 2])
+
+  // Invalid temperature values are rejected before calling fetcher.
+  let fetchCalls = 0
+  const spyFetcher = async () => {
+    fetchCalls++
+    return okResponse()
+  }
+  for (const badTemp of [-0.01, -1, 2.01, NaN, Infinity, -Infinity, null, '0', 'hot', true, {}, []]) {
+    await assert.rejects(
+      askValen({ text: 'Status check', questions: [validQuestion], temperature: badTemp, fetcher: spyFetcher }),
+      /temperature/,
+    )
+  }
+
+  // Non-plain-object question entries (including sparse holes) are rejected before calling fetcher.
+  for (const badQuestions of [
+    [null],
+    [undefined],
+    ['predicate'],
+    [42],
+    [true],
+    [[]],
+    [new Date()],
+    [validQuestion, null],
+    new Array(1),
+  ]) {
+    await assert.rejects(
+      askValen({ text: 'Status check', questions: badQuestions, fetcher: spyFetcher }),
+      /plain object/,
+    )
+  }
+  assert.equal(fetchCalls, 0)
+
+  // Null-prototype plain objects are accepted.
+  const nullProtoQ = Object.assign(Object.create(null), validQuestion)
+  const nullProtoRes = await askValen({ text: 'Status check', questions: [nullProtoQ], fetcher: async () => okResponse() })
+  assert.equal(nullProtoRes.answers[0].probability, 0.95)
+
+  // Failing body.cancel() on !res.ok does not mask the HTTP status error.
+  await assert.rejects(
+    askValen({
+      text: 'Status check',
+      questions: [validQuestion],
+      fetcher: async () => ({
+        ok: false,
+        status: 502,
+        body: { cancel: async () => { throw Error('cancel failed') } },
+      }),
+    }),
+    /HTTP 502/,
+  )
+
+  // Aborting during res.json() rethrows AbortError instead of invalid-response error.
+  const controller = new AbortController()
+  await assert.rejects(
+    askValen({
+      text: 'Status check',
+      questions: [validQuestion],
+      signal: controller.signal,
+      fetcher: async () => ({
+        ok: true,
+        json: async () => {
+          controller.abort()
+          throw new SyntaxError('truncated body')
+        },
+      }),
+    }),
+    { name: 'AbortError' },
+  )
+
+  // Direct AbortError from res.json() is also preserved without a caller signal.
+  await assert.rejects(
+    askValen({
+      text: 'Status check',
+      questions: [validQuestion],
+      fetcher: async () => ({
+        ok: true,
+        json: async () => {
+          throw new DOMException('aborted', 'AbortError')
+        },
+      }),
+    }),
+    { name: 'AbortError' },
+  )
+
+  // Late res.json() resolution after abort still throws AbortError.
+  const lateAbort = new AbortController()
+  await assert.rejects(
+    askValen({
+      text: 'Status check',
+      questions: [validQuestion],
+      signal: lateAbort.signal,
+      fetcher: async () => ({
+        ok: true,
+        json: async () => {
+          lateAbort.abort()
+          return { answers: [{ name: 'ok', type: 'predicate', probability: 0.9 }] }
+        },
+      }),
+    }),
+    { name: 'AbortError' },
+  )
+})
+
+test('locateWithValen requires target to be a non-empty string without object coercion', async () => {
+  let fetchCalls = 0
+  const spyFetcher = async () => {
+    fetchCalls++
+    return Response.json({
+      answers: [{ name: 'target', type: 'bbox', bbox: [0.1, 0.2, 0.3, 0.4], point: [0.2, 0.3], confidence: 0.9 }],
+    })
+  }
+  for (const badTarget of [undefined, null, '', '   ', {}, 123, ['Save'], true]) {
+    await assert.rejects(
+      locateWithValen({ image: IMAGE, target: badTarget, fetcher: spyFetcher }),
+      /non-empty string/,
+    )
+  }
+  assert.equal(fetchCalls, 0)
+
+  let sentInstructions
+  const located = await locateWithValen({
+    image: IMAGE,
+    target: '  Save button  ',
+    fetcher: async (_url, init) => {
+      sentInstructions = JSON.parse(init.body).questions[0].instructions
+      return spyFetcher()
+    },
+  })
+  assert.equal(sentInstructions, 'Save button')
+  assert.equal(located.x, 200)
+  assert.equal(located.y, 300)
 })

@@ -1,4 +1,5 @@
 import { action, describe } from '../src/actions.mjs'
+import { discardErrorBody } from './action-stream.mjs'
 
 export const DEFAULT_VALEN_URL = 'https://api.valen-team.workers.dev'
 export const DEFAULT_VALEN_MODEL = 'valen-2b'
@@ -31,6 +32,12 @@ function cleanLabel(text) {
 
 function validUnit(n) {
   return Number.isFinite(n) && n >= 0 && n <= 1
+}
+
+function isPlainObject(v) {
+  if (v === null || typeof v !== 'object' || Array.isArray(v)) return false
+  const proto = Object.getPrototypeOf(v)
+  return proto === Object.prototype || proto === null
 }
 
 function parseBox(ans) {
@@ -69,7 +76,17 @@ export async function askValen({
   if (!Array.isArray(questions) || !questions.length || questions.length > 8) {
     throw Error('Valen-Decision requires 1 to 8 questions per request')
   }
+  for (const q of questions) {
+    if (!isPlainObject(q)) {
+      throw Error('Each Valen-Decision question must be a plain object')
+    }
+  }
   if (!image && !text) throw Error('Valen-Decision requires an image or text input')
+  if (temperature !== undefined) {
+    if (typeof temperature !== 'number' || !Number.isFinite(temperature) || temperature < 0 || temperature > 2) {
+      throw Error('temperature must be a finite number between 0 and 2')
+    }
+  }
 
   const content = []
   if (text) content.push({ type: 'input_text', text: String(text) })
@@ -80,12 +97,14 @@ export async function askValen({
   if (apiKey?.trim()) headers.authorization = `Bearer ${apiKey.trim()}`
 
   const body = { model, input, questions }
-  if (Number.isFinite(temperature) && temperature > 0) body.temperature = temperature
+  if (temperature !== undefined) body.temperature = temperature === 0 ? 0 : temperature
 
+  const url = decisionsUrl(baseUrl)
+  signal?.throwIfAborted()
   const timeout = AbortSignal.timeout(30000)
   const combined = signal ? AbortSignal.any([signal, timeout]) : timeout
 
-  const res = await fetcher(decisionsUrl(baseUrl), {
+  const res = await fetcher(url, {
     method: 'POST',
     headers,
     body: JSON.stringify(body),
@@ -93,23 +112,30 @@ export async function askValen({
     signal: combined,
   })
   if (!res.ok) {
-    await res.body?.cancel?.()
+    await discardErrorBody(res)
+    signal?.throwIfAborted()
     throw Error(`Valen-Decision API returned HTTP ${res.status}`)
   }
   let data
   try {
     data = await res.json()
-  } catch {
+  } catch (e) {
+    signal?.throwIfAborted()
+    combined.throwIfAborted()
+    if (e?.name === 'AbortError' || e?.name === 'TimeoutError') throw e
     throw Error('Valen-Decision API returned an invalid response')
   }
+  signal?.throwIfAborted()
   if (!Array.isArray(data?.answers)) throw Error('Valen-Decision API returned an invalid response')
   return { model: data.model || model, answers: data.answers }
 }
 
 export async function locateWithValen({ image, target, ...opts }) {
   if (!image) throw Error('An image is required to locate a UI target')
-  const instructions = String(target || '').trim()
-  if (!instructions) throw Error('target description must be non-empty')
+  if (typeof target !== 'string' || !target.trim()) {
+    throw Error('target description must be a non-empty string')
+  }
+  const instructions = target.trim()
 
   const { model, answers } = await askValen({
     ...opts,
@@ -144,7 +170,8 @@ export async function locateWithValen({ image, target, ...opts }) {
   }
 }
 
-export async function queryValen(provider, { image, text, questions }, signal, send) {
+export async function queryValen(provider, { image, text, questions }, signal, send = fetch) {
+  signal?.throwIfAborted()
   if (!provider?.valenUrl) throw Error('未配置 Valen-Decision 接口地址')
   const headers = { 'Content-Type': 'application/json' }
   if (provider.valenKey?.trim()) headers.Authorization = 'Bearer ' + provider.valenKey.trim()
@@ -163,6 +190,8 @@ export async function queryValen(provider, { image, text, questions }, signal, s
       : text,
     questions,
   }
+  const timeout = AbortSignal.timeout(30000)
+  const combined = signal ? AbortSignal.any([signal, timeout]) : timeout
   let res, data
   try {
     res = await send(String(provider.valenUrl), {
@@ -170,12 +199,17 @@ export async function queryValen(provider, { image, text, questions }, signal, s
       headers,
       body: JSON.stringify(body),
       redirect: 'error',
-      signal: AbortSignal.any([signal, AbortSignal.timeout(30000)]),
+      signal: combined,
     })
     if (res.ok) data = await res.json()
+    else await discardErrorBody(res)
   } catch (e) {
     signal?.throwIfAborted()
-    throw Error(e.name === 'TimeoutError' ? 'Valen-Decision 30 秒内没有响应' : 'Valen-Decision 连接失败或响应无效')
+    throw Error(
+      timeout.aborted || e?.name === 'TimeoutError'
+        ? 'Valen-Decision 30 秒内没有响应'
+        : 'Valen-Decision 连接失败或响应无效',
+    )
   }
   signal?.throwIfAborted()
   if (!res.ok) throw Error(`Valen-Decision 请求失败 (HTTP ${res.status})`)

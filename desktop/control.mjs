@@ -1,4 +1,5 @@
-import { delay, ocrTarget, toPoint, tween, visibleOnly } from '../src/actions.mjs'
+import { delay, isAxClick, ocrTarget, toPoint, tween, visibleOnly } from '../src/actions.mjs'
+import { untilAbort } from '../src/planning-turn.mjs'
 import { verifyOcrClick } from './ocr.mjs'
 import { viewport } from '../src/viewport.mjs'
 import { openX11 } from './x11.mjs'
@@ -7,6 +8,9 @@ import { openWindows } from './windows.mjs'
 
 function contains(rect, p) {
   return p.x >= rect.x && p.x < rect.x + rect.width && p.y >= rect.y && p.y < rect.y + rect.height
+}
+function sameRect(a, b) {
+  return a.x === b.x && a.y === b.y && a.width === b.width && a.height === b.height
 }
 const distance = (a, b) => Math.hypot(a.x - b.x, a.y - b.y)
 
@@ -51,14 +55,16 @@ export class Control {
     if (!this.panel.isFocused()) {
       const id = this.driver.foreground()
       if (id) this.target = id
+      this.events.focus?.(id)
     }
+    const moved = distance(current, prior)
     const unexpected =
-      distance(current, prior) > 1 &&
+      moved > 1 &&
       !this.synthetic?.some((p) => performance.now() - p.time < 100 && distance(p, current) <= 2)
     const down = current.buttons && !prior.buttons && !this.held
     const typing = current.typing && !this.panel.isFocused()
     if (unexpected || (down && !onPanel) || typing) {
-      this.events.user({ onPanel, changedFocus: (down && !onPanel) || typing })
+      this.events.user({ onPanel, changedFocus: (down && !onPanel) || typing, moved })
     }
   }
 
@@ -68,7 +74,7 @@ export class Control {
       this.closed ||
       d.id !== this.display.id ||
       d.scaleFactor !== this.display.scaleFactor ||
-      ['width', 'height', 'x', 'y'].some((k) => d.bounds[k] !== this.display.bounds[k])
+      !sameRect(d.bounds, this.display.bounds)
     ) {
       throw Error('显示器已变化，请重新打开电脑控制')
     }
@@ -102,7 +108,7 @@ export class Control {
     }
   }
 
-  async perform(a, cfg, signal, assertFocus, beforePress) {
+  async perform(a, cfg, signal, assertFocus, beforePress, verifyAx) {
     signal.throwIfAborted()
     this.assertDisplay()
     if (visibleOnly.has(a.name)) {
@@ -119,12 +125,19 @@ export class Control {
       else await this.driver.type(a.text, signal, assertFocus)
       return
     }
+    const axClick = isAxClick(a)
+    const axArea = axClick && (verifyAx?.scope?.area ?? { ...this.area })
+    const axPanel = axClick && (verifyAx?.scope?.panels?.at(-1) ?? { ...this.panel.getBounds() })
     const guard = (p) => {
-      if (contains(this.panel.getBounds(), p)) throw Error('操作位置被控制条遮挡，请拖动控制条后重试')
+      const panel = this.panel.getBounds()
+      // A moved panel can cover the control without covering the pointer.
+      if (axClick && (!sameRect(this.area, axArea) || !sameRect(panel, axPanel)))
+        throw Error('工作区或控制条位置已变化，已取消点击')
+      if (contains(panel, p)) throw Error('操作位置被控制条遮挡，请拖动控制条后重试')
       if (!contains(this.area, p)) throw Error('请将鼠标移回工作区')
     }
     const fastSingle =
-      this.os === 'linux' && cfg.speed === 'fast' && a.name === 'click' && !a[ocrTarget]
+      this.os === 'linux' && cfg.speed === 'fast' && a.name === 'click' && !a[ocrTarget] && !axClick
     const move = async (dest, dragging) => {
       const end = toPoint(dest, this.area)
       guard(end)
@@ -160,18 +173,56 @@ export class Control {
       signal.throwIfAborted()
       if (distance(toPoint(a, this.area), this.sample) > 3) throw Error('指针偏离目标，已停止')
     }
-    signal.throwIfAborted()
-    this.assertDisplay()
-    guard(this.sample)
+    let checkedPoint = null
+    if (axClick) {
+      this.observe()
+      signal.throwIfAborted()
+      this.assertDisplay()
+      guard(this.sample)
+      verifyAx?.assertBinding?.()
+      const hitTestFn =
+        verifyAx?.hitTest ??
+        (typeof this.events.hitTest === 'function' && verifyAx?.binding
+          ? (req, sig) => this.events.hitTest({ binding: verifyAx.binding, ...req }, sig)
+          : null)
+      if (!hitTestFn) throw Error('缺少无障碍命中复检能力，已取消点击')
+      checkedPoint = { x: this.sample.x, y: this.sample.y }
+      const hit = await untilAbort(
+        hitTestFn({ point: checkedPoint, area: { ...this.area }, panels: [this.panel.getBounds()] }, signal),
+        signal,
+      )
+      // Re-sample synchronously after the final await; no further async wait before mouse-down.
+      // This narrows the check-to-press window without claiming OS-level atomicity.
+      signal.throwIfAborted()
+      this.observe()
+      signal.throwIfAborted()
+      this.assertDisplay()
+      guard(this.sample)
+      verifyAx?.assertBinding?.()
+      if (!hit || hit.ok !== true || hit.matched !== true) {
+        throw Error('目标实时复检未通过 (' + (hit?.reason || 'rejected') + ')')
+      }
+      if (this.sample.x !== checkedPoint.x || this.sample.y !== checkedPoint.y) {
+        throw Error('指针已偏移，已取消点击')
+      }
+    }
     // Pointer travel, OCR and a second click can outlive the approved
     // foreground window. Recheck immediately before sending each event.
     if (a.name === 'scroll') {
+      signal.throwIfAborted()
+      this.assertDisplay()
+      guard(this.sample)
       assertFocus?.()
-      return this.driver.wheel(a.dy)
+      return a.dx ? this.driver.wheel(a.dy ?? 0, a.dx) : this.driver.wheel(a.dy)
     }
     const button = a.name === 'rightClick' ? 'right' : 'left'
     for (let count = 1; count <= (a.name === 'doubleClick' ? 2 : 1); count++) {
+      if (count > 1) await delay(55, signal)
+      if (count > 1 || verifyAx?.checkProtected) this.observe()
       signal.throwIfAborted()
+      this.assertDisplay()
+      guard(this.sample)
+      if (verifyAx?.checkProtected?.(this.sample)) throw Error('落点位于受保护区域，已取消点击')
       if (this.sample.buttons) throw Error('请先松开鼠标按键')
       assertFocus?.()
       this.held = { button, count }
@@ -181,11 +232,6 @@ export class Control {
         else await delay(fastSingle ? 16 : 38, signal)
       } finally {
         this.release()
-      }
-      if (a.name === 'doubleClick' && count === 1) {
-        await delay(55, signal)
-        this.observe()
-        signal.throwIfAborted()
       }
     }
   }

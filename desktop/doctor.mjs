@@ -1,6 +1,6 @@
 import { execFile } from 'node:child_process'
 import { promisify } from 'node:util'
-import { isLoopbackUrl } from './chat-vision.mjs'
+import { isLoopbackUrl, isPrivateNetworkUrl } from './chat-vision.mjs'
 import { tesseractEnv } from './ocr.mjs'
 import { modelFiles } from './speech.mjs'
 
@@ -152,7 +152,7 @@ function checkModels(config) {
   const ready = []
   if (config?.deepseekKey) ready.push('DeepSeek Vision')
   if (config?.anthropicKey) ready.push(`Anthropic (${config.anthropicModel || 'claude-sonnet-4-5'})`)
-  if (config?.chatUrl && (config.chatKey || isLoopbackUrl(config.chatUrl)))
+  if (config?.chatUrl && (config.chatKey || isLoopbackUrl(config.chatUrl) || isPrivateNetworkUrl(config.chatUrl)))
     ready.push(`Chat (${config.chatModel || 'local'} @ ${config.chatUrl.origin})`)
   if (config?.token) ready.push(`Responses (${config.model})`)
   if (config?.valenUrl) ready.push(`Valen (${config.valenModel || 'valen-2b'})`)

@@ -2,6 +2,7 @@ import assert from 'node:assert/strict'
 import test from 'node:test'
 import { setImmediate as flush, setTimeout as delay } from 'node:timers/promises'
 import { Session, defaults } from '../src/session.mjs'
+import { createAxContext, modelAction } from '../src/actions.mjs'
 
 const click = { name: 'click', x: 362, y: 167 }
 const done = { name: 'done', text: 'ok' }
@@ -163,5 +164,113 @@ for (const mode of ['complete', 'truncated', 'focus']) {
       assert.equal(fx.session.state.phase, mode === 'focus' ? 'paused' : 'error')
       assert.deepEqual(fx.performed, [])
     }
+  })
+}
+
+for (const mode of ['match', 'swap-id', 'swap-frame', 'degrade-coords', 'bad-tail', 'late-old-stream']) {
+  test('streamed AX click approved early validates final target identity before dispatch: ' + mode, bounded, async () => {
+    const streams = []
+    const reviews = []
+    const performed = []
+    const makeObs = (id) => ({
+      observationId: id,
+      windowId: 'pid:10:win:1',
+      scope: { area: { x: 0, y: 0, width: 1000, height: 1000 } },
+      candidates: [
+        { id: 'c1', role: 'button', name: 'Save', context: 'Profile', x: 362, y: 167, width: 60, height: 30 },
+        { id: 'c2', role: 'button', name: 'Delete', context: 'Profile', x: 362, y: 167, width: 60, height: 30 },
+      ],
+      bindings: {
+        c1: { id: 'c1', windowId: 'pid:10:win:1', role: 'button', name: 'Save', context: 'Profile', rawRect: { x: 332, y: 152, width: 60, height: 30 } },
+        c2: { id: 'c2', windowId: 'pid:10:win:1', role: 'button', name: 'Delete', context: 'Profile', rawRect: { x: 332, y: 152, width: 60, height: 30 } },
+      },
+      protectedRects: [],
+    })
+    const session = new Session(
+      {
+        focusToken: () => 'winA',
+        watchPlanning({ invalidate }) {
+          streams.at(-1).invalidate = invalidate
+          return { check() {}, stop() {} }
+        },
+        plan(task, signal) {
+          task.observe({ hash: 'h-' + task.rounds })
+          task.recordEvidence({ frame: task.rounds })
+          if (task.history.length) return [done]
+          const ctx = task.recordObservation(makeObs('obs-' + task.rounds))
+          const tail = Promise.withResolvers()
+          const stream = { tail, ctx }
+          streams.push(stream)
+          task.watchFrame('frame-' + task.rounds, true)
+          return task.streamActions((notify, generation) => {
+            Object.assign(stream, { notify, generation })
+            return tail.promise
+          }, signal)
+        },
+        recheck() {},
+        hitTest() {
+          return { ok: true, matched: true }
+        },
+        perform(a) {
+          performed.push(a)
+        },
+      },
+      (state) => {
+        if (state.phase === 'review') reviews.push(state.id)
+      },
+    )
+    session.config = { ...defaults, mode: 'vision', desktop: true, speed: 'fast', quick: false, countdown: false }
+    const run = session.submit('Save profile')
+    await flush()
+    const firstStream = streams[0]
+    const proposed = modelAction({ name: 'click', target: 'c1' }, null, firstStream.ctx)
+    firstStream.notify(proposed, 0)
+    await flush()
+    assert.equal(reviews.length, 1)
+
+    if (mode === 'late-old-stream') {
+      // Frame invalidates before approval; replan gets a new observation and new review ID.
+      firstStream.invalidate('body')
+      await flush()
+      assert.equal(streams.length, 2)
+      const secondStream = streams[1]
+      const nextProposed = modelAction({ name: 'click', target: 'c1' }, null, secondStream.ctx)
+      secondStream.notify(nextProposed, 0)
+      await flush()
+      assert.equal(reviews.length, 2)
+      // Old stream finishes late and old approval ID is submitted -> must NOT dispatch!
+      firstStream.tail.resolve([proposed])
+      session.review(reviews[0], true)
+      await flush()
+      assert.equal(performed.length, 0)
+      assert.equal(session.state.phase, 'review')
+      session.stop('cancel')
+      secondStream.tail.resolve([nextProposed])
+      await run
+      assert.equal(performed.length, 0)
+      return
+    }
+
+    // Approve BEFORE stream tail arrives.
+    session.review(reviews[0], true)
+    await flush()
+    assert.equal(performed.length, 0)
+
+    if (mode === 'match') {
+      firstStream.tail.resolve([modelAction({ name: 'click', target: 'c1' }, null, firstStream.ctx)])
+    } else if (mode === 'swap-id') {
+      firstStream.tail.resolve([modelAction({ name: 'click', target: 'c2' }, null, firstStream.ctx)])
+    } else if (mode === 'swap-frame') {
+      const otherCtx = createAxContext(makeObs('obs-other'))
+      firstStream.tail.resolve([modelAction({ name: 'click', target: 'c1' }, null, otherCtx)])
+    } else if (mode === 'degrade-coords') {
+      firstStream.tail.resolve([{ name: 'click', x: 362, y: 167 }])
+    } else if (mode === 'bad-tail') {
+      firstStream.tail.reject(Error('模型没有返回有效的 JSON 动作，已停止'))
+    }
+
+    await run
+    assert.equal(performed.length, mode === 'match' ? 1 : 0)
+    assert.equal(session.state.phase, mode === 'match' ? 'done' : 'error')
   })
 }

@@ -1,4 +1,5 @@
-import { frameLayout } from '../src/viewport.mjs'
+import { isAxClick } from '../src/actions.mjs'
+import { frameLayout, maskScreenRect, viewport } from '../src/viewport.mjs'
 
 // Evidence belongs to one local comparison. Keep its quantized thumbnail out
 // of enumerable task data, provider prompts, logs and saved activity reports.
@@ -110,6 +111,31 @@ export function inspectTarget(before, after, click) {
   return horizontal >= 4 && vertical >= 4
 }
 
+// A reviewed click can land inside an empty search bar or chat composer whose
+// center has no texture. Keep inspectTarget strict for textured controls, and
+// allow an originally uniform, unmasked region only while it stays unchanged
+// (tolerating a tiny blinking caret).
+export function isTargetStable(before, after, click, { allowUniform = true } = {}) {
+  if (!comparable(before, after)) return false
+  if (inspectTarget(before, before, click)) return inspectTarget(before, after, click)
+  if (!allowUniform) return false
+  const area = targetArea(before, click)
+  if (!area) return false
+  const a = features.get(before),
+    b = features.get(after)
+  let changed = 0
+  const localSize = (area.right - area.left + 1) * (area.bottom - area.top + 1)
+  const budget = Math.max(4, Math.floor(localSize * 0.015))
+  for (let y = area.top; y <= area.bottom; y++) {
+    for (let x = area.left; x <= area.right; x++) {
+      const i = y * before.width + x
+      if (a[i] === masked || b[i] === masked) return false
+      if (distance(a[i], b[i]) >= 24 && ++changed > budget) return false
+    }
+  }
+  return true
+}
+
 // A repaint at a target or a distributed content change can justify a new
 // model observation. Neither alone proves that the requested goal succeeded.
 export function compareEvidence(
@@ -194,12 +220,15 @@ export async function revalidateAction({ planned, action, capture, review, signa
   if (!planned?.evidence) return false
   // A cleared approval marker can survive for one compositor frame.
   // Re-sample a covered target only, and never retry after a model vote.
+  const strictTarget = !!(action?.messageReview || action?.review || isAxClick(action))
+  const targetMatches = (before, after) =>
+    strictTarget ? inspectTarget(before, after, action) : isTargetStable(before, after, action)
   let current
   for (const ms of settle) {
     const sample = await capture(ms)
     signal.throwIfAborted()
     if (!comparable(planned.evidence, sample?.evidence)) return false
-    if (!verifyTarget || inspectTarget(planned.evidence, sample.evidence, action)) {
+    if (!verifyTarget || targetMatches(planned.evidence, sample.evidence)) {
       current = sample
       break
     }
@@ -217,36 +246,79 @@ export async function revalidateAction({ planned, action, capture, review, signa
   signal.throwIfAborted()
   return comparable(current.evidence, latest?.evidence) &&
     !compareEvidence(current.evidence, latest.evidence, action, options).relevant &&
-    (!verifyTarget || inspectTarget(current.evidence, latest.evidence, action))
+    (!verifyTarget || targetMatches(current.evidence, latest.evidence))
+}
+
+// Cap physical capture edge so 5K/8K displays stay bounded in memory while
+// preserving full physical pixels for HiDPI displays up to 4K and crops up to 1440x960.
+const MAX_CAPTURE_EDGE = 3840
+
+function captureThumbnailSize(display) {
+  const base = display?.size ?? display?.bounds
+  const width = base?.width
+  const height = base?.height
+  if (!(Number.isFinite(width) && Number.isFinite(height) && width > 0 && height > 0)) return display?.size
+  const scale = Number.isFinite(display.scaleFactor) && display.scaleFactor > 1 ? display.scaleFactor : 1
+  const physicalWidth = width * scale
+  const physicalHeight = height * scale
+  const fit = Math.min(1, MAX_CAPTURE_EDGE / physicalWidth, MAX_CAPTURE_EDGE / physicalHeight)
+  return {
+    width: Math.max(1, Math.round(physicalWidth * fit)),
+    height: Math.max(1, Math.round(physicalHeight * fit)),
+  }
+}
+
+function selectDisplaySource(sources, display, getDisplays) {
+  if (display.id == null) return null
+  const id = String(display.id)
+  const matches = sources.filter((s) => s?.display_id === id)
+  if (matches.length) return matches.length === 1 ? matches[0] : null
+
+  // Screen and capture sources can arrive in different orders. Only infer
+  // the primary by elimination when every other display is uniquely matched.
+  const unidentified = sources.filter((s) => s && (s.display_id === '' || s.display_id == null))
+  if (unidentified.length !== 1) return null
+
+  const displays = getDisplays()
+  if (sources.length !== displays.length || displays.some((d) => d?.id == null)) return null
+  const remaining = new Set(displays.map((d) => String(d.id)))
+  if (remaining.size !== displays.length || !remaining.delete(id)) return null
+  for (const source of sources) {
+    if (source !== unidentified[0] && !remaining.delete(source?.display_id)) return null
+  }
+  return remaining.size === 0 ? unidentified[0] : null
+}
+
+function sameBounds(a, b) {
+  return a.x === b.x && a.y === b.y && a.width === b.width && a.height === b.height
 }
 
 // One-shot capture keeps the pointer out of the OCR input on X11. Only the
 // primary display can be selected, even if an OS changes the source order.
-export async function snapshot(platform, control, panel, region, signal, compact = false) {
+export async function snapshotWithMeta(platform, control, panel, region, signal, compact = false) {
   const { desktopCapturer, nativeImage, screen } = platform
   const display = control.display
-  const startBounds = panel.getBounds()
+  const startBounds = { ...panel.getBounds() }
   const sources = await desktopCapturer.getSources({
     types: ['screen'],
-    thumbnailSize: display.size,
+    thumbnailSize: captureThumbnailSize(display),
     fetchWindowIcons: false,
   })
   signal.throwIfAborted()
   control.assertDisplay()
-  const source =
-    sources.find((s) => s.display_id === String(display.id)) ??
-    (sources.length === 1 && screen.getAllDisplays().length === 1 ? sources[0] : null)
+  const source = selectDisplaySource(sources, display, () => screen.getAllDisplays())
   if (!source?.thumbnail || source.thumbnail.isEmpty()) throw Error('无法获取主屏画面，请检查录屏权限')
   const frame = source.thumbnail
   const size = frame.getSize()
   const layout = (bounds) =>
     frameLayout({ display: display.bounds, region, panel: bounds }, size.width, size.height)
+  const firstLayout = layout(startBounds)
   const {
     source: [x, y, w, h],
     width,
     height,
     mask,
-  } = layout(startBounds)
+  } = firstLayout
   let cropped =
     !region && !x && !y && w === size.width && h === size.height && frame.toBitmap
       ? frame
@@ -255,7 +327,9 @@ export async function snapshot(platform, control, panel, region, signal, compact
   const pixels = cropped.toBitmap({ scaleFactor: 1 })
   if (pixels.length !== width * height * 4) throw Error('无效的屏幕尺寸')
   const fill = Buffer.from([239, 233, 228, 255])
-  const last = layout(panel.getBounds()).mask
+  const endBounds = { ...panel.getBounds() }
+  const lastLayout = layout(endBounds)
+  const last = lastLayout.mask
   const masks = last.every((v, i) => v === mask[i]) ? [mask] : [mask, last]
   for (const [left, top, mw, mh] of masks) {
     const start = Math.max(0, left),
@@ -266,5 +340,35 @@ export async function snapshot(platform, control, panel, region, signal, compact
     }
   }
   const scoped = nativeImage.createFromBitmap(pixels, { width, height })
-  return 'data:image/jpeg;base64,' + scoped.toJPEG(compact ? 78 : 90).toString('base64')
+  const dataUrl = 'data:image/jpeg;base64,' + scoped.toJPEG(compact ? 78 : 90).toString('base64')
+  const maskRects = []
+  const firstMaskRect = maskScreenRect(
+    { display: display.bounds, region, panel: startBounds },
+    size.width,
+    size.height,
+    firstLayout,
+  )
+  if (firstMaskRect) maskRects.push(firstMaskRect)
+  if (!sameBounds(startBounds, endBounds)) {
+    const lastMaskRect = maskScreenRect(
+      { display: display.bounds, region, panel: endBounds },
+      size.width,
+      size.height,
+      lastLayout,
+    )
+    if (lastMaskRect) maskRects.push(lastMaskRect)
+  }
+  const rawPanels = sameBounds(startBounds, endBounds) ? [endBounds] : [startBounds, endBounds]
+  return {
+    frame: dataUrl,
+    area: viewport(display.bounds, region),
+    rawPanels,
+    maskRects,
+    panelMoved: !sameBounds(startBounds, endBounds),
+  }
+}
+
+export async function snapshot(platform, control, panel, region, signal, compact = false) {
+  const { frame } = await snapshotWithMeta(platform, control, panel, region, signal, compact)
+  return frame
 }

@@ -81,6 +81,7 @@ export async function installVoice({
     exec(resolveTarCommand({ platform, env, exists }), ['-xjf', file, '-C', temp], { windowsHide: true })
     const dir = join(temp, modelName)
     if (!checkFiles(dir)) throw Error('语音包缺少必要文件')
+    rmSync(target, { recursive: true, force: true })
     renameSync(dir, target)
     log('语音包安装完成', target)
     return true

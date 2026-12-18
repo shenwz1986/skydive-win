@@ -1,4 +1,6 @@
 const paths = {
+  back: '<path d="m10 5-7 7 7 7M3 12h18"/>',
+  next: '<path d="m9 5 7 7-7 7"/>',
   logo: '<path fill="currentColor" stroke="none" d="M2 11.4C2.4 5.8 6.5 2.2 12 2.2S21.6 5.8 22 11.4c-2.3-1.9-4.5-1.6-6.5 0-2.1-1.9-4.8-1.9-7 0-2-1.6-4.3-1.9-6.5 0Z"/><path d="m3.2 13 7.6 7.3a1.6 1.6 0 0 0 2.4 0l7.6-7.3M9 13l3 7 3-7"/>',
   display: '<rect x="2" y="4" width="20" height="14" rx="2.8"/><path d="M8 21h8M12 18v3"/>',
   ridge: '<path d="m1 19 9-15 5 8 2-3 6 10ZM7 10l3 2 2-3"/>',

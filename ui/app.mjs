@@ -1,13 +1,14 @@
 import { installStudio } from './studio.mjs'
+import { DEFAULT_OPENAI_MODEL, OPENAI_MODELS } from '../src/openai-models.mjs'
 import { downloadPoster } from './poster-file.mjs'
-import { en, t, localize, connectionMessage } from './language.mjs'
+import { en, t, localize, connectionMessage, probeMessage } from './language.mjs'
 import { defaults, Session } from '../src/session.mjs'
 import { showReport } from './activity.mjs'
 import { icons } from './icons.mjs'
 import { ink } from './ink.mjs'
 import { anchors, bounds, canvasControls, perform, setupLab, cancelLab } from './lab.mjs'
-import { createLaunch, preferredBrain, dualDisclosure } from './launch.mjs'
-import { openMic, endMic } from './media.mjs'
+import { createLaunch, preferredAutoOrdinary, preferredBrain, preferredTaskReview, dualDisclosure, axDisclosure, axSlotSupported } from './launch.mjs'
+import { openMic, endMic, listMicrophones } from './media.mjs'
 
 const $ = (id) => document.getElementById(id)
 const field = $('prompt')
@@ -19,13 +20,34 @@ let caps = {},
   reviewId,
   region = null,
   settingsOpen = false
+const MIC_DEVICE_KEY = 'micDeviceId'
+function readSavedMicDeviceId() {
+  try {
+    const value = localStorage.getItem(MIC_DEVICE_KEY)
+    return typeof value === 'string' && value.trim() && value.trim() !== 'default' ? value.trim() : ''
+  } catch {
+    return ''
+  }
+}
+function saveMicDeviceId(id) {
+  try {
+    if (id) localStorage.setItem(MIC_DEVICE_KEY, id)
+    else localStorage.removeItem(MIC_DEVICE_KEY)
+  } catch {}
+}
 let acting,
   micOn = false,
+  micDeviceId = native ? readSavedMicDeviceId() : '',
+  micListRun = 0,
+  voiceReady = false,
+  retryHint = '',
   compactVoice = false,
+  axReservedHeight = 0,
   launch,
   desktopFromLaunch = false,
   probeVersion = 0,
   voiceState = 'idle',
+  updateState = null,
   hideTimer,
   countdownTimer
 const local = native
@@ -103,6 +125,8 @@ function refresh() {
   $('submit').hidden = active && !field.value.trim()
   $('submit').disabled = !field.value.trim()
   $('mic').setAttribute('aria-pressed', String(micOn))
+  // The recognizer can take seconds to load. Audio queues meanwhile, so say so.
+  $('mic').setAttribute('aria-busy', String(micOn && !voiceReady))
   $('mic').title = t(micOn ? '断开语音' : '开始说话')
   $('mic').querySelector('i').hidden = micOn
   $('mic').querySelector('.wave').hidden = !micOn
@@ -110,9 +134,11 @@ function refresh() {
     $('voiceStage').textContent = t('正在规划…')
     $('voiceStage').hidden = !!field.value
   } else if (field.value) $('voiceStage').hidden = true
-  field.placeholder = t(
+  field.placeholder = retryHint || t(
     micOn
-      ? '正在聆听…'
+      ? voiceReady
+        ? '正在聆听…'
+        : '正在准备语音…'
       : active
         ? '输入新的指令以调整…'
         : cfg.desktop && cfg.mode === 'local' && cfg.guide
@@ -165,14 +191,24 @@ function render(state) {
     $('status').textContent = prefix + t(state.text)
     $('status').title = state.text
   }
+  const badge = $('approvedApp')
+  badge.hidden = !state.approvedApp
+  badge.textContent = state.approvedApp ? t('已允许连续输入') + ' · ' + state.approvedApp : ''
+  badge.title = badge.textContent
   reviewId = state.id
   $('review').hidden = !review
   $('resume').hidden = phase !== 'paused'
   $('dismiss').hidden = review || ['paused', 'running', 'thinking'].includes(phase)
   if (review) {
     const ms = state.countdownMs > 0 ? state.countdownMs : 0
-    $('allow').textContent = t(ms ? '立即执行' : '确认执行')
-    if (ms) {
+    const groupedLabel = state.kind === 'click' ? '确认点击并允许输入' : '允许连续输入'
+    $('allow').textContent = t(state.messageReview ? '确认发送' : state.taskReview ? groupedLabel : ms ? '立即执行' : '确认执行')
+    if (state.messageReview) {
+      const { recipient, text } = state.messageReview
+      $('why').textContent = t('收件人') + ' · ' + recipient + '\n' + text
+    } else if (state.taskReview) {
+      $('why').textContent = t('允许本条指令在当前应用连续输入文字和使用导航键。需复核的点击和提交将另行确认。')
+    } else if (ms) {
       const deadline = performance.now() + ms
       const tick = () => {
         const left = Math.max(0.1, (deadline - performance.now()) / 1000).toFixed(1)
@@ -266,11 +302,70 @@ function incrementalOptions(model, desktop) {
     ($('continuous').checked ? '' : t('提前拟定的操作须与最终指令一致，并按原有规则通过审批后才能执行。'))
 }
 
+function clearAxDockReservation() {
+  axReservedHeight = 0
+  document.body.classList.remove('ax-stable')
+  $('dock').style.minHeight = ''
+  $('feedback').style.maxHeight = ''
+}
+
+// Reserve enough height in the floating dock for review controls before the
+// first AX capture so review/checking/running never resize or shift the panel.
+function reserveAxDock() {
+  if (!cfg.desktop || !cfg.axTree || settingsOpen) {
+    clearAxDockReservation()
+    return
+  }
+  const dock = $('dock')
+  const feedback = $('feedback')
+  const review = $('review')
+  const status = $('status')
+  const why = $('why')
+  const dismiss = $('dismiss')
+  const resume = $('resume')
+  const activity = $('activity')
+  const prev = {
+    dockMin: dock.style.minHeight,
+    fbMax: feedback.style.maxHeight,
+    fbHidden: feedback.hidden,
+    revHidden: review.hidden,
+    dismissHidden: dismiss.hidden,
+    resumeHidden: resume.hidden,
+    activityHidden: activity.hidden,
+    statusText: status.textContent,
+    whyText: why.textContent,
+  }
+  dock.style.minHeight = ''
+  feedback.style.maxHeight = ''
+  feedback.hidden = false
+  review.hidden = false
+  dismiss.hidden = true
+  resume.hidden = true
+  activity.hidden = true
+  status.textContent = en ? 'Review  ·  Click (500, 500)' : '请确认  ·  点击 (500, 500)'
+  why.textContent = t('请检查执行目标和内容。')
+  const fbHeight = Math.ceil(feedback.getBoundingClientRect().height)
+  const dockHeight = Math.ceil(dock.getBoundingClientRect().height)
+  feedback.hidden = prev.fbHidden
+  review.hidden = prev.revHidden
+  dismiss.hidden = prev.dismissHidden
+  resume.hidden = prev.resumeHidden
+  activity.hidden = prev.activityHidden
+  status.textContent = prev.statusText
+  why.textContent = prev.whyText
+  axReservedHeight = dockHeight
+  document.body.classList.add('ax-stable')
+  dock.style.minHeight = dockHeight + 'px'
+  feedback.style.maxHeight = fbHeight + 'px'
+  if (native) call('layout', dockHeight)
+}
+
 function configure(settings) {
   if (!cfg.desktop && settings.desktop) desktopFromLaunch = !$('launch').hidden
   const leaving = cfg.desktop && !settings.desktop
   cfg = settings
   clearVoiceHints()
+  clearAxDockReservation()
   document.body.classList.toggle('desktop', cfg.desktop)
   const choice = modeChoice(cfg)
   const model = visionProfile(choice)
@@ -283,12 +378,14 @@ function configure(settings) {
     (cfg.region ? t('工作区') + ' ' + cfg.region.width + '×' + cfg.region.height : t('主屏幕')) +
     '  ·  ' +
     $('model').textContent +
+    (cfg.axTree ? '  ·  AX' : '') +
     (cfg.guide ? (en ? '  ·  Guide only' : '  ·  仅标注') : '')
   $('prompt').value = ''
   $('ink').replaceChildren()
   closeSettings()
   render({ phase: 'idle' })
-  if (cfg.desktop || leaving) launch?.show(leaving && desktopFromLaunch && cfg.mode === 'local')
+  if (cfg.desktop && cfg.axTree) reserveAxDock()
+  if (cfg.desktop || leaving) launch?.show(leaving && desktopFromLaunch && cfg.mode === 'local', 'desktop')
   if ($('launch').hidden) field.focus({ preventScroll: true })
 }
 
@@ -315,6 +412,7 @@ function notice() {
   $('advanced').hidden = realtimeProfile
   $('quickBox').hidden = !desktop
   $('voiceBox').hidden = !native
+  $('micDeviceBox').hidden = !native
   $('voiceNote').hidden = $('voiceBox').hidden || (caps.voice && voiceState !== 'ready')
   $('ocrBox').hidden = !desktop || mode !== 'local'
   $('regionBox').hidden = !desktop
@@ -334,7 +432,42 @@ function notice() {
   $('brain').disabled = auto
   if (auto) $('brain').value = 'single'
   const dual = !$('brainBox').hidden && $('brain').value === 'dual'
-  $('fastClicks').disabled = dual || $('continuous').checked || auto
+  const slot = mode === 'vision' ? 'primary' : mode
+  const canAx =
+    !realtimeProfile &&
+    !auto &&
+    !!caps.axTree?.supported &&
+    desktop &&
+    !dual &&
+    axSlotSupported(slot, model)
+  $('axBox').hidden = !canAx
+  if (!canAx) $('axTree').checked = false
+  const axEnabled = canAx && $('axTree').checked
+  if (axEnabled) {
+    $('incremental').checked = false
+    $('continuous').checked = false
+    $('prelocate').checked = false
+    incrementalOptions(model, desktop)
+  }
+  const axEndpoint = model
+    ? ['deepseek', 'valen', 'anthropic', 'chat'].includes(mode)
+      ? model.endpoint
+      : caps.endpoint
+    : ''
+  $('axNote').textContent = canAx
+    ? axDisclosure(caps, { modelName: model?.model, endpoint: axEndpoint, area })
+    : ''
+  const autoOrdinaryAvailable =
+    !auto && !realtimeProfile && desktop && !!model && !dual && !$('guide').checked
+  $('autoOrdinaryBox').hidden = !autoOrdinaryAvailable
+  if (!autoOrdinaryAvailable) $('autoOrdinary').checked = false
+  const autoOrdinary = !$('autoOrdinaryBox').hidden && $('autoOrdinary').checked
+  const taskReviewAvailable = !auto && !realtimeProfile && desktop && !!model && !$('guide').checked
+  $('taskReviewBox').hidden = !taskReviewAvailable
+  if (!taskReviewAvailable) $('taskReview').checked = false
+  const groupReview = !$('taskReviewBox').hidden && $('taskReview').checked
+  const fastDual = dual && mode !== 'valen' && !!caps.fastDecider
+  $('fastClicks').disabled = (dual && !fastDual) || $('continuous').checked || auto
   if ($('fastClicks').disabled) $('fastClicks').checked = false
   $('fastBox').hidden = !desktop || $('guide').checked || $('fastClicks').disabled
   const parts = []
@@ -352,6 +485,16 @@ function notice() {
     )
   if (dual && !$('guide').checked) parts.push(dualDisclosure(mode !== 'valen' && caps.fastDecider))
   if (desktop && $('continuous').checked && !$('guide').checked) parts.push(t('边说边执行，点击需确认。'))
+  if (autoOrdinary) {
+    parts.push(t('文字指令的点击、输入和常规快捷键将自动执行；发送、Enter、拖拽、无障碍控件和高风险操作仍需确认。'))
+  } else if (groupReview && !($('fastClicks').checked && fastDual))
+    parts.push(
+      $('fastClicks').checked && !dual
+        ? en
+          ? 'Typed tasks share typing approval in the same app and run ordinary clicks without prompting. Send, Enter and flagged actions still require review.'
+          : '文字指令可在当前应用合并确认连续输入，普通单击免确认。发送、Enter 和高风险操作仍需确认。'
+        : t('文字指令可合并确认连续输入。每次点击都需确认。'),
+    )
   if (desktop && $('guide').checked) parts.push(t('只在屏幕上标注，不点击或输入。1 秒内双按 Esc 退出。'))
   else if (desktop)
     parts.push(
@@ -394,6 +537,7 @@ function notice() {
               '. Speech is transcribed locally.'
           : '每轮会向 ' + recipient + ' 发送' + area + '的截图、指令和近期操作。语音在本机转写。',
       )
+      if (axEnabled) parts.push(axDisclosure(caps, { modelName: model.model, endpoint: recipient, area }))
     }
     const verifier = !$('verifyGoalBox').hidden && $('verifyGoal').checked ? caps.goalVerifier : null
     if (verifier)
@@ -437,7 +581,9 @@ function notice() {
         ? 'Runs against your local server with no API key required.'
         : '连接本机本地模型服务，无需 API 密钥。',
     )
-  if (!$('fastBox').hidden && $('fastClicks').checked)
+  if (!$('fastBox').hidden && $('fastClicks').checked && fastDual)
+    parts.push(t('双脑判定低风险并核对位置后可直接单击。'))
+  if (!$('fastBox').hidden && $('fastClicks').checked && !fastDual)
     parts.push(
       en
         ? 'Unreviewed clicks may submit or delete data. OCR clicks still require approval.'
@@ -498,10 +644,12 @@ function notice() {
 }
 
 function showSettings(desktop = cfg.desktop) {
+  launch?.stopCheck()
   if (settingsOpen) return closeSettings()
   call('pause')
   if (micOn || $('mic').disabled) call('mic', false)
   clearVoiceHints()
+  clearAxDockReservation()
   settingsOpen = true
   $('launch').inert = true
   $('advanced').open = $('launch').hidden && !cfg.desktop
@@ -524,10 +672,14 @@ function showSettings(desktop = cfg.desktop) {
   $('fastClicks').checked = cfg.fastClicks
   $('realtime').checked = cfg.realtime === true
   $('autoApprove').checked = cfg.autoApprove === true
+  $('taskReview').checked = preferredTaskReview()
+  $('autoOrdinary').checked = preferredAutoOrdinary()
   $('verifyGoal').checked = cfg.verifyGoal === true
   $('incremental').checked = cfg.incremental === true && (vision || desktop === cfg.desktop)
   $('continuous').checked = cfg.continuous === true && vision
+  $('axTree').checked = cfg.axTree === true && desktop === cfg.desktop
   notice()
+  refreshMicDevices()
 }
 function closeSettings() {
   settingsOpen = false
@@ -537,9 +689,11 @@ function closeSettings() {
   $('apiKey').value = ''
   $('connectionError').hidden = true
   $('settings').hidden = true
+  if (cfg.desktop && cfg.axTree) reserveAxDock()
 }
 function submit(value) {
   if (!value.trim()) return
+  retryHint = ''
   field.value = ''
   closeSettings()
   refresh()
@@ -563,9 +717,25 @@ function acceptsVoiceHints() {
 function endListening() {
   endMic()
   micOn = false
+  voiceReady = false
+  retryHint = ''
   clearVoiceHints()
   $('mic').disabled = false
   refresh()
+}
+
+async function refreshMicDevices() {
+  if (!native) return
+  const run = ++micListRun
+  const devices = await listMicrophones()
+  if (run !== micListRun) return
+  const select = $('micDevice')
+  const options = [new Option(t('系统默认'), '')]
+  devices.forEach((device, index) => {
+    options.push(new Option(device.label || `${t('麦克风')} ${index + 1}`, device.deviceId))
+  })
+  select.replaceChildren(...options)
+  select.value = micDeviceId && devices.some((d) => d.deviceId === micDeviceId) ? micDeviceId : ''
 }
 
 function openSpeechSetup() {
@@ -586,14 +756,27 @@ async function listen() {
   $('home').disabled = true
   try {
     const inStudio = studio.active
+    voiceReady = false
     const rate = await call('mic', inStudio ? 'studio' : true)
     if (settingsOpen || studio.active !== inStudio) return call('mic', false)
-    if (rate && (await openMic(rate))) {
+    if (
+      rate &&
+      (await openMic(rate, {
+        deviceId: micDeviceId,
+        onFallback() {
+          micDeviceId = ''
+          saveMicDeviceId('')
+          $('micDevice').value = ''
+        },
+      }))
+    ) {
       if (settingsOpen || studio.active !== inStudio) {
         endMic()
         return call('mic', false)
       }
       micOn = true
+      refreshMicDevices()
+      if (inStudio) studio.status(t(voiceReady ? '正在聆听…' : '正在准备语音…'))
       refresh()
     }
   } catch (e) {
@@ -643,7 +826,16 @@ function event(op, data) {
       cancelLab()
       break
     case 'endMic':
+      launch?.stopCheck()
       endListening()
+      break
+    case 'voiceProgress':
+      if (voiceState === 'loading') $('launchVoiceState').textContent = $('voiceNote').textContent = t('已下载') + ' ' + data
+      break
+    case 'voiceReady':
+      voiceReady = true
+      if (studio.active && micOn) studio.status(t('正在聆听…'))
+      refresh()
       break
     case 'studioTranscript':
       if (studio.active && micOn) {
@@ -653,7 +845,11 @@ function event(op, data) {
       break
     case 'transcript':
       if (data.final) clearVoiceHints()
-      if (micOn) field.placeholder = data.final ? t('正在聆听…') : data.text
+      if (micOn) {
+        retryHint = data.final && data.hint && data.text ? t(data.text) : ''
+        if (data.final) refresh()
+        else field.placeholder = data.text
+      }
       break
     case 'voiceStage': {
       if (compactVoice && !['following', 'revising', 'checking'].includes(data)) {
@@ -688,6 +884,9 @@ function event(op, data) {
         listen()
       }
       break
+    case 'updateStatus':
+      refreshUpdate(data)
+      break
   }
 }
 
@@ -710,6 +909,7 @@ if (native) {
   document.querySelector('.traffic').hidden = false
   native.listen(event)
   caps = await call('boot')
+  updateState = caps.updater || null
   const formatKey = (key) =>
     caps.platform === 'darwin'
       ? key.replaceAll('Alt+', '⌥ + ').replaceAll('Control+', '⌃ + ')
@@ -723,8 +923,15 @@ if (native) {
   hints.push(en ? 'Double Esc to exit' : '双按 Esc 退出')
   $('help').textContent = hints.join('   ·   ')
   new ResizeObserver(() => {
-    if (cfg.desktop) call('layout', $('dock').offsetHeight)
+    if (cfg.desktop) {
+      const h = axReservedHeight && !settingsOpen ? Math.max(axReservedHeight, $('dock').offsetHeight) : $('dock').offsetHeight
+      call('layout', h)
+    }
   }).observe($('dock'))
+  new ResizeObserver(() => {
+    if (document.body.classList.contains('standby'))
+      call('layout', document.querySelector('.launchPane').offsetHeight + document.querySelector('header').offsetHeight + 2)
+  }).observe(document.querySelector('.launchContent'))
 } else {
   $('computer').hidden = true
   $('mic').hidden = true
@@ -772,12 +979,16 @@ document.addEventListener('keydown', (e) => {
     !e.metaKey &&
     !e.altKey &&
     !settingsOpen &&
-    phase === 'paused' &&
     !field.value.trim() &&
     inPrompt
   ) {
-    e.preventDefault()
-    call('resume').catch(report)
+    if (phase === 'paused') {
+      e.preventDefault()
+      call('resume').catch(report)
+    } else if (phase === 'review' && reviewId != null && document.activeElement === field) {
+      e.preventDefault()
+      call('review', { id: reviewId, accept: true }).catch(report)
+    }
   }
 })
 
@@ -879,15 +1090,67 @@ function refreshModels() {
       ? ' Saving or unlocking may ask for Keychain access.'
       : '保存或解锁时，系统可能会请求访问钥匙串。'
   refreshVoice()
+  refreshUpdate()
+}
+
+function refreshUpdate(next = updateState) {
+  updateState = next
+  const box = $('updateBox')
+  const autoBox = $('autoUpdateBox')
+  const note = $('updateNote')
+  const badge = $('updateBadge')
+  if (!native || !next) {
+    box.hidden = autoBox.hidden = note.hidden = badge.hidden = true
+    return
+  }
+  box.hidden = autoBox.hidden = false
+  $('autoUpdate').checked = next.autoCheck !== false
+  $('updateLabel').textContent = (en ? 'Updates · v' : '软件更新 · v') + next.currentVersion
+  const busy = next.phase === 'checking' || next.phase === 'downloading'
+  $('checkUpdate').disabled = busy
+  $('checkUpdate').textContent = t(next.phase === 'checking' ? '正在检查…' : '检查更新')
+  const actionable = next.phase === 'ready' || next.phase === 'available'
+  $('applyUpdate').hidden = !actionable
+  $('applyUpdate').textContent = t(next.phase === 'ready' ? '重启并更新' : '查看新版本')
+  badge.hidden = !actionable || cfg.desktop
+  badge.textContent =
+    next.phase === 'ready'
+      ? (en ? 'Update v' : '更新 v') + next.latestVersion
+      : (en ? 'New v' : '新版本 v') + next.latestVersion
+  note.dataset.error = next.phase === 'error' ? 'yes' : 'no'
+  if (next.phase === 'downloading') {
+    const pct = Number.isFinite(next.progress) ? ` (${next.progress}%)` : ''
+    note.textContent = (en ? `Downloading v${next.latestVersion} and verifying SHA-256…` : `正在下载并校验 v${next.latestVersion}…`) + pct
+    note.hidden = false
+  } else if (next.phase === 'ready') {
+    note.textContent = en
+      ? `v${next.latestVersion} verified and ready. Restart to finish updating.`
+      : `v${next.latestVersion} 已校验就绪，点击「重启并更新」完成安装。`
+    note.hidden = false
+  } else if (next.phase === 'available') {
+    note.textContent = en
+      ? `v${next.latestVersion} is available on GitHub Releases.`
+      : `发现新版本 v${next.latestVersion}，可前往发布页下载更新。`
+    note.hidden = false
+  } else if (next.phase === 'up-to-date') {
+    note.textContent = t('当前已是最新版本')
+    note.hidden = false
+  } else if (next.phase === 'error') {
+    note.textContent = t(next.error || '检查或下载更新失败，请稍后重试')
+    note.hidden = false
+  } else {
+    note.hidden = true
+  }
 }
 if (native) {
   launch = createLaunch({
     call,
+    micDevice: () => micDeviceId,
     connected(next) {
       caps = next
       refreshModels()
     },
-    settings(slot, brain) {
+    settings(slot, brain, provider) {
       if (settingsOpen) return closeSettings()
       showSettings(true)
       $('brain').value = brain
@@ -897,10 +1160,22 @@ if (native) {
         $('brain').focus()
       } else {
         $('modelHelp').open = true
-        $('provider').focus()
+        if (provider) {
+          $('provider').value = provider
+          $('provider').onchange()
+          $({ deepseek: 'apiKey', openai: 'openaiModel', proxy: 'baseUrl' }[provider]).focus()
+        } else {
+          $('provider').focus()
+        }
       }
     },
-    practice: () => field.focus({ preventScroll: true }),
+    practice(demo) {
+      // The first local command can arrive before ResizeObserver delivers the new layout.
+      const points = anchors()
+      if (points) call('anchors', points).catch(report)
+      field.focus({ preventScroll: true })
+      if (demo) $('runDemo').click()
+    },
   })
   $('home').onclick = async () => {
     if (settingsOpen) closeSettings()
@@ -910,22 +1185,51 @@ if (native) {
 }
 refreshModels()
 if (native) {
-  launch.show(!caps.settings.desktop)
+  launch.show(!caps.settings.desktop, caps.standby ? 'compact' : 'welcome')
   if (caps.settings.mode !== 'local' || caps.settings.desktop) configure(caps.settings)
+  $('openaiModel').prepend(
+    ...OPENAI_MODELS.map((id) => new Option(id === DEFAULT_OPENAI_MODEL ? id + ' · ' + t('推荐') : id, id)),
+  )
+  function showModelInput() {
+    const openai = $('provider').value === 'openai'
+    const preset = openai && !!$('openaiModel').value
+    $('modelIdLabel').hidden = $('modelId').hidden = $('modelId').disabled = preset
+  }
+  $('openaiModel').onchange = showModelInput
+  function updateProtocol() {
+    const provider = $('provider').value
+    const custom = provider === 'proxy'
+    const customChat = custom && $('apiProtocol').value === 'chat'
+    const localChat = provider === 'ollama' || provider === 'lmstudio'
+    $('secondLabel').hidden =
+      $('secondModel').hidden =
+      $('secondModel').disabled =
+        !(provider === 'openai' || (custom && !customChat))
+    const imageTest = provider === 'openai' || provider === 'deepseek' || customChat
+    $('testNote').textContent = imageTest
+      ? t('测试只发送内置图片和固定短文本，可能产生 API 费用。')
+      : localChat
+        ? t('请使用本机地址或内网 IP。测试会发送固定短文本和已填写的密钥。HTTP 为明文传输。')
+        : t('测试会给主模型发送固定短文本，不含画面或声音。可能产生费用。')
+    if (custom) $('testNote').textContent += ' ' + t('请先核对服务地址，测试会将密钥发给该服务。HTTP 为明文传输。')
+    if (provider === 'deepseek') $('testNote').textContent += ' ' + t('应用连接后，请先确认画面共享范围。')
+  }
+  $('apiProtocol').onchange = updateProtocol
+  $('createProviderKey').onclick = () => call('openApiKeys', $('provider').value).catch(report)
   $('provider').onchange = () => {
     const provider = $('provider').value
+    const openai = provider === 'openai'
     resetProbe()
     $('connectionError').hidden = true
     const localChat = provider === 'ollama' || provider === 'lmstudio'
-    const needsBase = provider === 'proxy' || localChat
+    const custom = provider === 'proxy'
+    const needsBase = custom || localChat
     const fixedModel = provider === 'deepseek' ? 'deepseek-flash' : null
     const defaultModels = {
-      openai: 'gpt-5-mini',
       anthropic: 'claude-sonnet-4-5',
       openrouter: 'anthropic/claude-sonnet-4.5',
       ollama: 'qwen2.5vl',
       lmstudio: 'qwen2.5-vl-7b-instruct',
-      proxy: 'deepseek-v4.1-flash',
     }
     const defaultUrls = {
       ollama: 'http://127.0.0.1:11434/v1',
@@ -934,24 +1238,34 @@ if (native) {
     $('baseLabel').hidden = $('baseUrl').hidden = $('baseUrl').disabled = !needsBase
     $('baseUrl').required = needsBase
     $('baseUrl').value = defaultUrls[provider] || ''
-    $('modelId').value = fixedModel || defaultModels[provider] || 'gpt-5-mini'
+    $('protocolLabel').hidden = $('apiProtocol').hidden = $('apiProtocol').disabled = !custom
+    $('apiProtocol').value = 'responses'
+    $('openaiModelLabel').hidden = $('openaiModel').hidden = $('openaiModel').disabled = !openai
+    $('openaiModel').value = DEFAULT_OPENAI_MODEL
+    $('modelId').value = fixedModel || defaultModels[provider] || ''
     $('modelId').readOnly = !!fixedModel
-    $('secondLabel').hidden =
-      $('secondModel').hidden =
-      $('secondModel').disabled =
-        !['openai', 'proxy'].includes(provider)
+    showModelInput()
     $('secondModel').value = $('apiKey').value = ''
     $('apiKey').required = !localChat
-    $('apiKey').placeholder = localChat ? t('可选（本机无需密钥）') : t('输入新密钥')
-    $('testNote').textContent = localChat
-      ? t('仅向本机模型服务发送固定短文本，无需密钥。')
-      : t('测试会给主模型发送固定短文本，不含画面或声音。可能产生费用。') +
-        (provider === 'proxy' ? ' ' + t('请先核对服务地址，测试会将密钥发给该服务。') : '')
-    if (fixedModel) $('testNote').textContent += ' ' + t('应用连接后，请先确认画面共享范围。')
+    $('apiKey').placeholder = openai ? 'sk-…' : localChat ? t('可选（本机或内网无需密钥）') : t('输入新密钥')
+    const officialVision = openai || provider === 'deepseek'
+    $('providerKeyHelp').hidden = !officialVision
+    if (officialVision) {
+      $('apiKey').setAttribute('aria-describedby', 'providerKeyHint')
+      $('providerKeyHint').textContent = t(
+        openai
+          ? '粘贴 OpenAI Platform 上创建的密钥本身（通常以 sk- 开头）。'
+          : '粘贴 DeepSeek 开放平台创建的 API 密钥。',
+      )
+      $('createProviderKey').textContent = t(openai ? '创建 OpenAI API 密钥' : '创建 DeepSeek API 密钥')
+    } else {
+      $('apiKey').removeAttribute('aria-describedby')
+    }
+    updateProtocol()
   }
   $('provider').onchange()
   $('providerForm').oninput = () => {
-    $('prelocate').checked = false
+    $('prelocate').checked = $('axTree').checked = false
     resetProbe()
     $('connectionError').hidden = true
   }
@@ -968,8 +1282,9 @@ if (native) {
     return {
       provider: $('provider').value,
       baseUrl: $('baseUrl').value,
+      protocol: $('apiProtocol').value,
       token: $('apiKey').value,
-      model: $('modelId').value,
+      model: $('modelId').disabled ? $('openaiModel').value : $('modelId').value,
       alternate: $('secondModel').value,
     }
   }
@@ -991,21 +1306,11 @@ if (native) {
         result.hidden = false
         result.textContent = t('正在测试连接…')
         result.scrollIntoView({ block: 'nearest' })
-        const code = await call(op, draft())
+        const input = draft()
+        const code = await call(op, input)
         if (version !== probeVersion) return
-        const status = {
-          text: '主模型已回复。点“应用连接”继续。',
-          access: '请核对密钥和模型访问权限。',
-          quota: '请检查余额、配额和请求频率，稍后重试。',
-          service: '服务暂不可用，请稍后重试。',
-          model: '请求未通过，请核对主模型和接口地址。',
-          invalid: '服务未返回有效回复，请核对接口兼容性和模型。',
-          timeout: '连接超时，请检查网络后重试。',
-          network: '无法连接，请检查网络和服务地址。',
-          busy: '请等待上一次测试完成。',
-        }
-        result.dataset.error = code === 'text' ? 'no' : 'yes'
-        result.textContent = t(status[code] ?? status.network)
+        result.dataset.error = code === 'text' || code === 'vision' ? 'no' : 'yes'
+        result.textContent = probeMessage(code, input.provider)
         result.scrollIntoView({ block: 'nearest' })
         return
       }
@@ -1055,9 +1360,11 @@ if (native) {
       const data = await call('doctor')
       list.replaceChildren()
       for (const item of data.checks) {
+        const entry = document.createElement('div')
+        entry.className = 'doctorItem'
+        if (item.id) entry.dataset.check = item.id
         const row = document.createElement('div')
-        row.style.cssText =
-          'display:flex;justify-content:space-between;align-items:center;gap:8px;padding:4px 0;font-size:12px'
+        row.className = 'doctorRow'
         const left = document.createElement('span')
         const dot = item.status === 'ok' ? '● ' : item.status === 'warn' ? '◐ ' : '○ '
         left.textContent = dot + item.label + ': ' + item.detail
@@ -1070,7 +1377,15 @@ if (native) {
           btn.onclick = () => call('openSettings', item.settingsUrl).catch(report)
           row.append(btn)
         }
-        list.append(row)
+        entry.append(row)
+        const fix = typeof item.fix === 'string' ? item.fix.trim() : ''
+        if (item.status !== 'ok' && fix) {
+          const hint = document.createElement('div')
+          hint.className = 'doctorFix'
+          hint.textContent = fix
+          entry.append(hint)
+        }
+        list.append(entry)
       }
     } catch (e) {
       list.textContent = e.message || String(e)
@@ -1080,7 +1395,30 @@ if (native) {
     if ($('doctorBox').open) loadDoctor()
   }
   $('refreshDoctor').onclick = loadDoctor
+  $('checkUpdate').onclick = () => {
+    call('checkUpdate').then(refreshUpdate).catch(report)
+  }
+  $('applyUpdate').onclick = () => {
+    call('applyUpdate').then(refreshUpdate).catch(report)
+  }
+  $('autoUpdate').onchange = () => {
+    call('setAutoUpdate', $('autoUpdate').checked).then(refreshUpdate).catch(report)
+  }
+  $('updateBadge').onclick = () => {
+    if (!settingsOpen) showSettings()
+    $('updateBox').scrollIntoView({ block: 'center' })
+    if (!$('applyUpdate').hidden) $('applyUpdate').focus()
+  }
   $('setupVoice').onclick = openSpeechSetup
+  $('micDevice').onchange = () => {
+    micDeviceId = $('micDevice').value
+    saveMicDeviceId(micDeviceId)
+  }
+  $('advanced').ontoggle = () => {
+    if ($('advanced').open) refreshMicDevices()
+  }
+  navigator.mediaDevices?.addEventListener?.('devicechange', refreshMicDevices)
+  refreshMicDevices()
   $('launchVoice').onclick = $('downloadVoice').onclick = async () => {
     voiceState = 'loading'
     refreshVoice()
@@ -1116,10 +1454,11 @@ $('apply').onclick = async () => {
   try {
     const choice = $('mode').value
     const verifyGoal = !$('verifyGoalBox').hidden && $('verifyGoal').checked
-    const continuous = !verifyGoal && canRunSteps() && $('continuous').checked
     const realtime = $('profile').value === 'realtime'
     const autoApprove = realtime || (!$('autoBox').hidden && $('autoApprove').checked)
     const desktop = realtime || $('target').value === 'desktop'
+    const axTree = !realtime && !autoApprove && !$('axBox').hidden && $('axTree').checked
+    const continuous = !axTree && !verifyGoal && canRunSteps() && $('continuous').checked
     await call('configure', {
       region,
       localOcr: !realtime && !$('ocrBox').hidden && $('localOcr').checked,
@@ -1138,12 +1477,19 @@ $('apply').onclick = async () => {
       fastClicks: !autoApprove && !$('fastBox').hidden && $('fastClicks').checked,
       autoApprove,
       realtime,
+      taskReview: !autoApprove && !realtime && !$('taskReviewBox').hidden && $('taskReview').checked,
+      autoOrdinary: !autoApprove && !realtime && !$('autoOrdinaryBox').hidden && $('autoOrdinary').checked,
+      axTree,
       continuous: realtime ? false : continuous,
-      prelocate: !realtime && continuous && canPrelocate() && $('prelocate').checked,
+      prelocate: !realtime && !axTree && continuous && canPrelocate() && $('prelocate').checked,
       ...((continuous || autoApprove) && { countdown: false }),
       verifyGoal,
-      incremental: !realtime && !verifyGoal && !$('incrementalBox').hidden && $('incremental').checked,
+      incremental: !realtime && !axTree && !verifyGoal && !$('incrementalBox').hidden && $('incremental').checked,
     })
+    if (!$('taskReviewBox').hidden)
+      localStorage.setItem('groupKeyboardApproval', $('taskReview').checked ? 'on' : 'off')
+    if (!$('autoOrdinaryBox').hidden)
+      localStorage.setItem('autoOrdinary', $('autoOrdinary').checked ? 'on' : 'off')
     if (!$('launch').hidden && !cfg.desktop) launch.show(false)
   } catch (e) {
     closeSettings()
@@ -1151,6 +1497,7 @@ $('apply').onclick = async () => {
     else {
       $('launchError').textContent = t(e.message)
       $('launchError').hidden = false
+      $('launchError').scrollIntoView({ block: 'nearest' })
     }
   } finally {
     $('apply').disabled = false
@@ -1162,6 +1509,7 @@ function changeRoute() {
   const vision = !!model && !model.textOnly
   if (vision) $('speed').value = 'fast'
   $('incremental').checked = $('continuous').checked = vision
+  $('axTree').checked = false
   notice()
 }
 
@@ -1169,22 +1517,44 @@ $('fastVoice').onclick = () => {
   if ($('fastVoice').hidden) return
   $('speed').value = 'fast'
   $('incremental').checked = true
+  $('axTree').checked = false
   notice()
   $('incremental').focus({ preventScroll: true })
   $('incrementalBox').scrollIntoView({ block: 'nearest' })
 }
-for (const id of ['incremental', 'continuous', 'speed']) $(id).onchange = notice
+$('axTree').onchange = () => {
+  if ($('axTree').checked) {
+    $('incremental').checked = false
+    $('continuous').checked = false
+    $('prelocate').checked = false
+  }
+  notice()
+}
+for (const id of ['incremental', 'continuous']) {
+  $(id).onchange = () => {
+    if ($(id).checked) $('axTree').checked = false
+    notice()
+  }
+}
+$('speed').onchange = notice
 function changeScope() {
   if (visionProfile($('mode').value)?.textOnly) $('incremental').checked = false
+  $('axTree').checked = false
   notice()
 }
 $('mode').onchange = changeRoute
 $('profile').onchange = notice
 for (const id of ['target', 'localOcr']) $(id).onchange = changeScope
-for (const id of ['brain', 'fastClicks', 'autoApprove', 'realtime', 'verifyGoal', 'quick']) $(id).onchange = notice
+$('brain').onchange = () => {
+  $('axTree').checked = false
+  notice()
+}
+for (const id of ['fastClicks', 'autoApprove', 'realtime', 'taskReview', 'autoOrdinary', 'verifyGoal', 'quick'])
+  $(id).onchange = notice
 $('instructions').oninput = notice
 $('guide').onchange = () => {
   $('continuous').checked = false
+  $('axTree').checked = false
   notice()
 }
 for (const id of ['config', 'more']) $(id).onclick = () => showSettings()
@@ -1263,7 +1633,7 @@ for (const b of $('ideas').children) b.onclick = () => submit(b.dataset.prompt)
 document.addEventListener('pointerdown', (e) => {
   if (
     settingsOpen &&
-    !e.target.closest('#settings,#config,#connection,#computer,#more,#launchSettings,#panelBrain')
+    !e.target.closest('#settings,#config,#connection,#computer,#more,#launchSettings,#panelBrain,#updateBadge')
   )
     closeSettings()
 })

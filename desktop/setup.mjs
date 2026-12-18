@@ -5,9 +5,9 @@ import { lstatSync, mkdirSync, readFileSync, renameSync, unlinkSync, writeFileSy
 import { devNull } from 'node:os'
 import { join } from 'node:path'
 import { loadConfig } from './config.mjs'
-import { isLoopbackUrl } from './chat-vision.mjs'
+import { isLoopbackUrl, isPrivateNetworkUrl } from './chat-vision.mjs'
 
-const invalidUrl = 'Use an HTTPS base URL or local HTTP.'
+const invalidUrl = 'Use an HTTPS base URL or HTTP with localhost or a private IP address.'
 const unavailable = 'Secure storage is unavailable.'
 const failed = 'Could not update the saved connection.'
 const digest = (value) => createHash('sha256').update(value).digest('hex')
@@ -22,7 +22,7 @@ function proxyUrl(value) {
     throw Error(invalidUrl)
   const url = URL.parse(text)
   if (!url || url.username || url.password || url.port === '0') throw Error(invalidUrl)
-  if (url.protocol !== 'https:' && !isLoopbackUrl(url)) throw Error(invalidUrl)
+  if (url.protocol !== 'https:' && !isLoopbackUrl(url) && !isPrivateNetworkUrl(url)) throw Error(invalidUrl)
   return url.href
 }
 
@@ -56,18 +56,22 @@ function connection(input) {
   }
   if (localProvider) {
     const url = proxyUrl(input.baseUrl || LOCAL_DEFAULTS[provider])
-    if (!isLoopbackUrl(url)) throw Error(invalidUrl)
+    if (!isLoopbackUrl(url) && !isPrivateNetworkUrl(url)) throw Error(invalidUrl)
     return { provider, token, model, alternate: '', baseUrl: url }
   }
+  const protocol = provider === 'proxy' ? input.protocol ?? 'responses' : null
+  if (provider === 'proxy' && !['responses', 'chat'].includes(protocol)) throw Error('Choose an API protocol.')
+  const baseUrl = provider === 'proxy' ? proxyUrl(input.baseUrl) : ''
+  if (protocol === 'chat') return { provider, token, model, protocol, baseUrl }
   const alternate =
     input.alternate == null || (typeof input.alternate === 'string' && !input.alternate.trim())
       ? ''
       : modelId(input.alternate)
-  return { provider, token, model, alternate, baseUrl: provider === 'proxy' ? proxyUrl(input.baseUrl) : '' }
+  return { provider, token, model, alternate, baseUrl, ...(protocol && { protocol }) }
 }
 
 export function draftConfig(input, base = {}) {
-  const { provider, token, baseUrl, model, alternate } = connection(input)
+  const { provider, token, baseUrl, model, alternate, protocol } = connection(input)
   // Neither the project .env nor inherited variables may fill missing keys.
   const local = {
     SKYDIVE_ASR_DIR: base.voicePath,
@@ -79,7 +83,7 @@ export function draftConfig(input, base = {}) {
   if (provider === 'deepseek') return loadConfig(devNull, { ...local, DEEPSEEK_API_KEY: token })
   if (provider === 'anthropic')
     return loadConfig(devNull, { ...local, ANTHROPIC_API_KEY: token, ANTHROPIC_MODEL: model })
-  if (provider === 'openrouter' || provider === 'ollama' || provider === 'lmstudio')
+  if (protocol === 'chat' || provider === 'openrouter' || provider === 'ollama' || provider === 'lmstudio')
     return loadConfig(devNull, { ...local, CHAT_BASE_URL: baseUrl, CHAT_MODEL: model, CHAT_API_KEY: token })
   return loadConfig(devNull, {
     ...local,

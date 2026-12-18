@@ -43,7 +43,7 @@
 
 [逐次记录](benchmarks/streaming-navigation.json)保留失败、开发中间版和最终验收。[复现步骤](testing.md#streaming-navigation-disturbances-and-spoken-corrections)包含合成语音和干扰注入方法。
 
-在同一台 Linux 开发机使用独立的 1440 × 900 Xvfb、Chrome for Testing 159.0.8154.6、Electron、系统鼠标、DeepSeek Flash 和内网 Valen 4B。关闭预定位。语音使用固定英文合成录音和本地识别。脚本只对顺序和可见控件都正确的提议放行，不向应用提供 DOM 或目标坐标。每次点击均核对浏览器可信事件、网址和目标状态。浏览器到达目标但应用没有确认完成的尝试也计失败。
+在同一台 Linux 开发机使用独立的 1440 × 900 Xvfb、Chrome for Testing 159.0.8154.6、Electron、系统鼠标、DeepSeek Flash 和 Valen 4B。关闭预定位。语音使用固定英文合成录音和本地识别。脚本只对顺序和可见控件都正确的提议放行，不向应用提供 DOM 或目标坐标。每次点击均核对浏览器可信事件、网址和目标状态。浏览器到达目标但应用没有确认完成的尝试也计失败。
 
 ### 对照结果
 

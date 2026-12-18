@@ -87,6 +87,7 @@ function macApi({ systemPreferences }) {
   const cls = objc.func('void *objc_getClass(const char *)')
   const sel = objc.func('void *sel_registerName(const char *)')
   const object = objc.func('objc_msgSend', 'void *', ['void *', 'void *'])
+  const utf8 = objc.func('objc_msgSend', 'str', ['void *', 'void *'])
   const pid = objc.func('objc_msgSend', 'int', ['void *', 'void *'])
   const boolMsg = objc.func('objc_msgSend', 'bool', ['void *', 'void *'])
   const lookup = objc.func('objc_msgSend', 'void *', ['void *', 'void *', 'int'])
@@ -97,6 +98,7 @@ function macApi({ systemPreferences }) {
   const pidSel = sel('processIdentifier')
   const terminatedSel = sel('isTerminated')
   const lookupSel = sel('runningApplicationWithProcessIdentifier:')
+  const unhideSel = sel('unhide')
   const activateSel = sel('activateWithOptions:')
   function emit(event, configure) {
     if (!event) throw Error('无法生成系统事件')
@@ -113,13 +115,20 @@ function macApi({ systemPreferences }) {
       const current = workspace && object(workspace, frontSel)
       return (current && pid(current, pidSel)) || 0
     },
+    focusName(id) {
+      const target = runningApp && lookup(runningApp, lookupSel, id)
+      const name = target && !boolMsg(target, terminatedSel) && object(target, sel('localizedName'))
+      return name && utf8(name, sel('UTF8String'))
+    },
     exists(id) {
       const target = runningApp && lookup(runningApp, lookupSel, id)
       return Boolean(target && !boolMsg(target, terminatedSel))
     },
     activate(id) {
       const target = runningApp && lookup(runningApp, lookupSel, id)
-      return Boolean(target && !boolMsg(target, terminatedSel) && activate(target, activateSel, 2))
+      if (!target || boolMsg(target, terminatedSel)) return false
+      boolMsg(target, unhideSel)
+      return Boolean(activate(target, activateSel, 3))
     },
     // Read physical key downs from HID, independently of the private event source above.
     counter: () => counter(1, 10),
@@ -131,8 +140,8 @@ function macApi({ systemPreferences }) {
     button(type, pos, btn, count) {
       emit(mouse(source, type, pos, btn), (e) => setValue(e, 1, count))
     },
-    wheel(dy) {
-      emit(wheel(source, 0, 1, -dy, 0, 0))
+    wheel(dy, dx = 0) {
+      emit(wheel(source, 0, dx ? 2 : 1, -dy, -dx, 0))
     },
     key(code, down, flags) {
       emit(keyboard(source, code, down), (e) => setFlags(e, flags))
@@ -183,6 +192,7 @@ export function openMac(platform, _display, api = macApi(platform)) {
 
   return {
     foreground,
+    focusName: (id) => !closed && api.focusName?.(id),
     activate(id) {
       if (
         closed ||
@@ -216,9 +226,10 @@ export function openMac(platform, _display, api = macApi(platform)) {
       if (held) held = { ...held, pos }
     },
     button,
-    wheel(dy) {
+    wheel(dy, dx = 0) {
       available()
-      api.wheel(dy)
+      if (dx) api.wheel(dy, dx)
+      else api.wheel(dy)
     },
     key(name) {
       if (!keys.has(name)) throw Error('不支持这个按键组合')

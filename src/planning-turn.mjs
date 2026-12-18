@@ -1,11 +1,12 @@
-import { action, visibleOnly } from './actions.mjs'
+import { action, sameAction, visibleOnly } from './actions.mjs'
 
 // Each observation owns its planner, candidates and read-only checks. The
 // task outlives a cancelled observation. Never share a channel across retries.
 export class StalePlan extends Error {
-  constructor(reason) {
+  constructor(reason, feedback = null) {
     super('界面已变化，正在重新规划')
     this.reason = reason
+    this.feedback = feedback
   }
 }
 
@@ -26,7 +27,15 @@ export class PlanningTurn {
     this.signal = AbortSignal.any([parent, this.controller.signal])
     this.started = performance.now()
     this.timing = timing
-    this.signal.addEventListener('abort', () => this.stopWatching(), { once: true })
+    this.signal.addEventListener(
+      'abort',
+      () => {
+        this.stopWatching()
+        this.axContext?.invalidate()
+        this.axContext = null
+      },
+      { once: true },
+    )
   }
 
   watch(start) {
@@ -116,7 +125,7 @@ export class PlanningTurn {
       if (
         channel.items.length &&
         (channel.items.length !== result.length ||
-          channel.items.some((item, i) => JSON.stringify(item) !== JSON.stringify(action(result[i]))))
+          channel.items.some((item, i) => !sameAction(item, action(result[i]))))
       )
         throw Error('流式动作与最终计划不一致')
       channel.closed = true

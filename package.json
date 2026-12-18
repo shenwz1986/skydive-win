@@ -2,7 +2,7 @@
   "name": "skydive-win",
   "productName": "Open Skydive",
   "private": true,
-  "version": "0.5.0",
+  "version": "0.6.1",
   "license": "Apache-2.0",
   "description": "Steer a desktop with speech, text and live annotations. Windows-focused fork with full-auto mode, Doubao Seed-Realtime screen streaming and game automation.",
   "repository": {
@@ -35,6 +35,7 @@
     "test:setup": "node tools/check-setup.mjs",
     "voice:install": "node tools/voice-install.mjs",
     "build:demo": "node tools/build-demo.mjs",
+    "release:manifest": "node tools/release-manifest.mjs",
     "package:installer": "node tools/build-installers.mjs",
     "benchmark:streaming": "node tools/benchmark-streaming.mjs",
     "benchmark:x11": "node tools/benchmark-x11.mjs",

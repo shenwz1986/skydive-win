@@ -34,7 +34,7 @@ The Apple graph command takes a JSON object with an `inventory_evidence` array a
 | Take over with input | Pointer activity or external keyboard activity interrupts work. Resume is explicit. Stop invalidates outstanding approvals. Double Escape within one second exits control. |
 | On-screen teaching | A click-through layer draws labels, ellipses, rectangles, arrows and paths. Guide mode rejects actuating actions. |
 | Continuous observation | Local capture during a voice task supplies a recent frame for each visual decision. With separate consent, DeepSeek Vision can index controls when the mic opens. |
-| Independent click check | Dual requests a fresh localization from the same model using the same screenshot. A mismatch or timeout cancels the click. |
+| Independent click check | Dual independently locates the click target and checks risk on the unmarked frame (using Valen 4B by default, or the same planner / custom decision provider). A mismatch or timeout cancels the click. |
 | Sensitive actions | Default desktop review for clicks, text, key presses and drags. Navigation and scrolling may run immediately. |
 
 These are design choices in [Open Skydive](performance.md#duplex-controls). The public artifacts do not establish the original model, internal network protocol, safety classifiers, exact timings or mechanism for mid-utterance actions. No speed comparison with the official app follows from this inspection.

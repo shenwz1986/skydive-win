@@ -84,15 +84,15 @@ The table counts every attempt in each comparison block. Timings are in millisec
 
 | Configuration | Completed | Verified clicks | First click p50 | Task p50 | Task p95 | Requests p50 |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: |
-| Original Dual with internal Valen 4B | 1/6 | 3/18 | 5,078 | 7,377 | — | 21 |
-| Original Dual with planner review | 5/6 | 16/18 | 3,057 | 6,280 | 7,172 | 6 |
+| Original Dual (Valen 4B) | 1/6 | 3/18 | 5,078 | 7,377 | — | 21 |
+| Original Dual (planner review) | 5/6 | 16/18 | 3,057 | 6,280 | 7,172 | 6 |
 | Intermediate Dual before early risk assessment | 6/6 | 18/18 | 3,382.5 | 6,453 | 6,623 | 15 |
-| Updated Dual with internal Valen 4B | 10/10 | 30/30 | 2,906.5 | 5,891.5 | 7,314 | 15 |
+| Updated Dual (Valen 4B) | 10/10 | 30/30 | 2,906.5 | 5,891.5 | 7,314 | 15 |
 | Updated Single | 9/10 | 28/30 | 3,230 | 6,002 | 7,864 | 3 |
 
 The original scheduler used `305c21d` with benchmark routing and counters. Its one completed Valen run cannot establish a baseline latency distribution. In the first three trials per task, both intermediate and updated Dual completed 6/6, with median times of 6,453 and 5,804 ms. Earlier risk assessment overlapped planning. Network load and other changes also varied. In the four extra pairs, run sequentially with alternating order, each mode won twice. The observed 110.5 ms advantage across all successful Single and updated Dual runs is too small to establish a consistent speed advantage. Short sample sizes make nearest-rank p95 the slowest run in each group.
 
-Updated Dual consumed early risk checks for all 30 clicks, with no planner location fallback and no logged decision errors or timeouts. The first click preceded the end of speech in 9/10 trials. Decision call p50 / p95 was 99 / 172 ms for speech routing, 228.5 / 266 ms for target localization and 225.5 / 315 ms for risk. A separate set of ten text-only probes to the same internal llm-proxy had a 107.5 ms median. HTTP success alone says nothing about routing accuracy.
+Updated Dual consumed early risk checks for all 30 clicks, with no planner location fallback and no logged decision errors or timeouts. The first click preceded the end of speech in 9/10 trials. Decision call p50 / p95 was 99 / 172 ms for speech routing, 228.5 / 266 ms for target localization and 225.5 / 315 ms for risk. A separate set of ten text-only probes to the same decision gateway had a 107.5 ms median. HTTP success alone says nothing about routing accuracy.
 
 These numbers exclude speech worker startup (updated Dual median 4,369.5 ms) and human response time. Trials 1–3 used blocks with possible overlap on independent displays. The proxy speaks HTTP on the test network. Only synthetic inputs and disposable pages were used. No live Jev timings are available because the endpoint returned HTTP 451 from this host. The benchmarks do not cover arbitrary apps, spontaneous speech, or API pricing.
 
@@ -258,6 +258,20 @@ The source comparison cuts median time by 56%. The second run preceded the packa
 | Same image and language | 0.091 ms | 0.155 ms |
 
 Every desktop check takes a new screenshot. The reader keeps only one SHA-256 digest and its text boxes in memory for up to 3.5 seconds. A single changed byte, a language change or clearing memory forces new recognition. Capture time is excluded. These results do not predict reuse on moving pages or efficiency across a full task.
+
+## macOS accessibility hybrid planning (Single vision)
+
+On macOS, desktop **Single** vision sessions can opt in per session to share filtered visible control metadata (`uiControls`) alongside the masked screenshot. The toggle defaults to off, is never persisted across restarts, resets when switching scope, model, or connection, and can be force-disabled with `SKYDIVE_AX_TREE=0`.
+
+| Route | `uiControls` attached | Streaming + JSON fallback | Notes |
+| --- | --- | --- | --- |
+| Responses (`primary`, `alternate` non-`textOnly`) | Yes | Yes | Uses `desktop/vision.mjs` shared instructions and `requestText` |
+| Chat Completions (`chat`) | Yes | Yes | Uses `desktop/chat-vision.mjs` |
+| Anthropic (`anthropic`) | Yes | Yes | Uses `desktop/anthropic.mjs` |
+| DeepSeek regular vision (`deepseek`) | Yes | Yes | Covers both full and `directInstructions`; excludes `landmarks`, `indexDeepSeek`, and `reviewing` |
+| Valen bbox, OCR (`textOnly`), Dual, Canvas, voice prelocation, MCP | No | Unchanged | Keeps original protocol with zero AX reads |
+
+Each eligible round captures one fresh masked screenshot and runs one bounded (150 ms) Worker-thread AX snapshot with matching start/end window verification and padded screenshot mask back-projection. Clicking an AX target forces manual per-click approval, verifies fresh pixels after clearing preview, runs live AX `hitTest` at the actual settled pointer position before mouse-down, and verifies a relevant visual change after input (rejecting clock-only corner repaints). When permission is absent, the Worker times out, or a target is absent from `uiControls` (for example unlabeled icons or Chromium page bodies without AX trees), planning continues on the screenshot coordinate path. Live real-provider accuracy/token A/B comparisons remain separate from the local HTTP and synthetic verification suite.
 
 ---
 

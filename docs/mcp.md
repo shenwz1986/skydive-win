@@ -1,12 +1,14 @@
 # Use Open Skydive from other agents (MCP)
 
-The Open Skydive source tree includes a zero-dependency stdio [Model Context Protocol](https://modelcontextprotocol.io/) server (`desktop/mcp.mjs`) so coding agents such as **Claude Code**, **Codex** and **Cursor** can observe the screen, locate any UI element or icon via **Valen-Decision** (free API, no key required), ask structured screen questions, draw live annotations, and trigger desktop actions through Open Skydive's approval gate.
+The Open Skydive source tree includes a zero-dependency stdio [Model Context Protocol](https://modelcontextprotocol.io/) server (`desktop/mcp.mjs`) so coding agents such as **Claude Code**, **Codex**, **Cursor** and **OpenCode** can observe the screen, locate any UI element or icon via **Valen-Decision** (free API, no key required), ask structured screen questions, draw live annotations, and trigger desktop actions through Open Skydive's approval gate.
 
 ## Quick setup (standalone, zero API key)
 
-Use a checkout containing `desktop/mcp.mjs` and Node.js 22.12+. The 0.5.0 desktop app includes the optional bridge. Run the standalone MCP server from the source tree. On Linux, standalone capture uses X11 with ImageMagick's `import` or `scrot`. For OCR, install Tesseract and the language data you need.
+Use a checkout containing `desktop/mcp.mjs` and Node.js 22.12+. Desktop versions 0.6.0 and later include the optional bridge. Run the standalone MCP server from the source tree. On Linux, standalone capture uses X11 with ImageMagick's `import` or `scrot`. For OCR, install Tesseract and the language data you need.
 
 **Screen sharing.** Standalone capture can read the entire display. Observation returns the image to the connected MCP client. Locate and visual decision requests send the image and prompts to the configured Valen endpoint, which defaults to a hosted service. For a text-only decision, provide `text` and omit image inputs and screen capture. Set `include_screen: true` to attach the screen to a text prompt. Use a local endpoint for private material.
+
+**Outcome verification.** `skydive_verify` sends the current screenshot, `expected` and any `context` to the configured Valen endpoint. Providing `image_path` or a base64 `image_url` skips desktop capture and sends that image instead. With `include_ocr: true`, Tesseract runs locally. The server sends text and coordinates for up to 80 labels to Valen and returns the full OCR results to the MCP client. Set `VALEN_API_URL` to a local service to avoid sending these requests to the hosted endpoint.
 
 ### Claude Code
 
@@ -35,6 +37,37 @@ args = ["/path/to/open-skydive/desktop/mcp.mjs"]
 }
 ```
 
+### OpenCode
+
+Check your version with `opencode --version` before choosing a setup method.
+
+- **OpenCode 2** saves the server in the current project by default. To enable Open Skydive across all projects, insert `--global` before `--`.
+- **OpenCode 1.19.6** writes to your user configuration. To limit access to one project, use the manual setup below.
+
+Run the command from the project where you want to use Open Skydive. In both examples, replace `/path/to/open-skydive` with the absolute path to your checkout.
+
+```sh
+opencode mcp add open-skydive -- node /path/to/open-skydive/desktop/mcp.mjs
+```
+
+For manual setup, merge this entry into the project's `opencode.json` or `opencode.jsonc`.
+
+```json
+{
+  "$schema": "https://opencode.ai/config.json",
+  "mcp": {
+    "servers": {
+      "open-skydive": {
+        "type": "local",
+        "command": ["node", "/path/to/open-skydive/desktop/mcp.mjs"]
+      }
+    }
+  }
+}
+```
+
+After either setup method, run `opencode mcp list` from the same project. Look for `open-skydive` marked `connected`. If OpenCode 2 initially reports `No MCP servers configured`, wait a moment and run the command again.
+
 ## Tools
 
 | Tool | What it does |
@@ -44,7 +77,34 @@ args = ["/path/to/open-skydive/desktop/mcp.mjs"]
 | `skydive_decide` | Asks 1–8 typed questions (`predicate`, `choice`, `score`, `bbox`) about the current screen in a single forward pass via **Valen-Decision**. |
 | `skydive_annotate` | Draws click-through visual overlays (`mark`, `arrow`, `draw`, `clear`) without clicking. Dry-run when standalone; live on screen when connected to the desktop bridge. |
 | `skydive_act` | Validates desktop actions (`click`, `doubleClick`, `rightClick`, `move`, `drag`, `scroll`, `type`, `key`, `wait`) or natural English/Chinese local commands (`command`). Runs in **dry-run** by default; set `live: true` with an active desktop bridge to execute through Open Skydive's approval gate and pointer takeover monitor. |
+| `skydive_verify` | Checks the visible outcome without taking desktop actions. Returns `verified`, `failed`, or `uncertain` with a short explanation. The required `expected` and optional `context` each accept up to 2,000 Unicode code points. Longer inputs are rejected before capture, OCR or any Valen request. |
 | `skydive_stop` | Cancels pending MCP requests. When connected, stops the active desktop task and clears overlays through the bridge. |
+
+### Try `skydive_act` in dry-run mode
+
+With the desktop bridge off, pass these arguments to `skydive_act` in your MCP client.
+
+```json
+{"command":"scroll down","live":false}
+```
+
+The server returns the planned action in `result.content[0].text` without sending desktop input.
+
+```json
+{
+  "mode": "dry-run",
+  "actions": [
+    {
+      "name": "scroll",
+      "dy": 380
+    }
+  ],
+  "descriptions": [
+    "向下滚动"
+  ],
+  "note": "Pass live: true with an active Open Skydive desktop bridge to execute with approval and pointer takeover."
+}
+```
 
 ## Live desktop bridge (annotations & approved control)
 

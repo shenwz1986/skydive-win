@@ -15,6 +15,7 @@ import {
 import { tmpdir, devNull } from 'node:os'
 import { join } from 'node:path'
 import { defaultVisionSlot, loadConfig, modelMenu, selectModel } from '../desktop/config.mjs'
+import { isPrivateNetworkUrl } from '../desktop/chat-vision.mjs'
 import { createSetup } from '../desktop/setup.mjs'
 
 const base = loadConfig(devNull, {
@@ -48,6 +49,32 @@ function fixture(t) {
   const start = (options = {}) => createSetup({ base, safeStorage, directory, platform: 'linux', ...options })
   return { directory, file, safeStorage, start }
 }
+
+test('a custom Chat Completions connection keeps its vision route after restoring', (t) => {
+  const { start } = fixture(t)
+  const setup = start()
+  const draft = { ...proxy, protocol: 'chat', model: 'deepseek-v4.1-flash-1017' }
+  assert.throws(() => setup.save({ ...draft, protocol: 'other' }), /API protocol/)
+  setup.save(draft)
+  const restored = start().config
+  assert.equal(defaultVisionSlot(restored), 'chat')
+  const model = selectModel(restored, 'chat')
+  assert.equal(model.chatUrl.href, 'https://new.invalid/private/v1/chat/completions')
+  assert.equal(model.model, draft.model)
+  assert.equal(model.chatKey, draft.token)
+  assert.equal(model.textOnly, false)
+  assert.equal(restored.alternate, null)
+  assert(!JSON.stringify(modelMenu(restored)).includes(draft.token))
+})
+
+test('a custom Chat Completions endpoint allows private HTTP without enabling public HTTP', (t) => {
+  const setup = fixture(t).start()
+  const chat = { ...proxy, protocol: 'chat', persist: false }
+  setup.save({ ...chat, baseUrl: 'http://192.168.1.20:8000/v1' })
+  assert.equal(setup.config.chatUrl.href, 'http://192.168.1.20:8000/v1/chat/completions')
+  assert.equal(modelMenu(setup.config).chat.local, false)
+  assert.throws(() => setup.save({ ...chat, baseUrl: 'http://example.invalid' }), /HTTPS/)
+})
 
 test('switching credentials rebuilds provider settings and never returns a key over IPC', (t) => {
   const { start, file, directory } = fixture(t)
@@ -109,6 +136,21 @@ test('invalid replacement cannot borrow prior credentials or alter a saved conne
   for (const baseUrl of [
     '',
     'http://example.org',
+    'http://ai/v1',
+    'http://com/v1',
+    'http://vllm:8000/v1',
+    'http://gpu-node-01:11434/v1',
+    'http://model.local:8000/v1',
+    'http://model.lan:8000/v1',
+    'http://model.internal:8000/v1',
+    'http://model.home.arpa:8000/v1',
+    'http://model.corp:8000/v1',
+    'http://8.8.8.8/v1',
+    'http://[::ffff:8.8.8.8]/v1',
+    'http://172.32.0.1/v1',
+    'http://100.128.0.1/v1',
+    'http://[2001:db8::1]/v1',
+    'http://model.local.example.com/v1',
     'http://localhost.example.org',
     'ftp://localhost',
     'https://bad.invalid?a=secret',
@@ -124,8 +166,42 @@ test('invalid replacement cannot borrow prior credentials or alter a saved conne
   }
   assert.equal(c.config, active)
   assert.equal(readFileSync(file, 'utf8'), record)
+  assert.equal(isPrivateNetworkUrl('http://[::ffff:192.168.1.1]:8000/v1'), true)
+  for (const baseUrl of [
+    'http://localhost:3000/v1',
+    'http://com./v1',
+    'http://172.15.0.1/v1',
+    'http://100.63.0.1/v1',
+    'http://169.253.0.1/v1',
+    'http://[fe00::1]/v1',
+    'http://[ff02::1]/v1',
+    'http://.local/v1',
+    'http://..local/v1',
+    'ftp://192.168.1.1/v1',
+    'not a url',
+  ])
+    assert.equal(isPrivateNetworkUrl(baseUrl), false, baseUrl)
+  c.save({ provider: 'ollama', model: 'm', baseUrl: 'http://192.168.1.20:11434/v1', persist: false })
+  assert.equal(c.config.chatUrl.origin, 'http://192.168.1.20:11434')
+  assert.equal(selectModel(c.config, 'chat').chatUrl.origin, 'http://192.168.1.20:11434')
+  assert.equal(defaultVisionSlot(c.config), 'chat')
+  assert.equal(modelMenu(c.config).chat.endpoint, 'http://192.168.1.20:11434')
+  assert.equal(modelMenu(c.config).chat.local, false)
   for (const baseUrl of [
     'http://localhost:3000',
+    // Intranet HTTP endpoints on private/reserved networks (issue #54).
+    'http://10.0.0.5:8000/v1',
+    'http://172.16.0.5:8000/v1',
+    'http://172.31.255.254:8000/v1',
+    'http://192.168.1.20:8000/v1',
+    'http://100.64.0.5:8000/v1',
+    'http://100.127.255.254:8000/v1',
+    'http://169.254.1.5:8000/v1',
+    'http://[fd00::1]:8000/v1',
+    'http://[fc12:3456::1]:8000/v1',
+    'http://[fe80::1]:8000/v1',
+    'http://[::ffff:192.168.1.1]:8000/v1',
+    'https://model.lan:8000/v1',
     'http://[::1]/v1',
     'http://127.0.0.1/path',
     'https://api.example.org',

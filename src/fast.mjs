@@ -1,5 +1,5 @@
 import { action } from './actions.mjs'
-import { shortcut } from './local.mjs'
+import { shortcut, withdrawn } from './local.mjs'
 
 // Exact shortcuts only. The broad offline grammar must not swallow
 // conditions or negate a user's model request ("scroll down if ...").
@@ -11,6 +11,39 @@ const quotedLabel = /^(click |circle |mark |点击|圈出|标注)\s*("[^"\n]*"|�
 // whole command so a trailing condition or third action cannot be dropped.
 const findQuery = /^(?:find then type "([^"“”「」]*)"|查找，然后输入“([^"“”「」]*)”)$/i
 
+const chineseAddress = /^(?:请(?:帮我)?\s*)?(?:(在|用)\s*(?:Microsoft\s+)?Edge(?:\s*浏览器)?\s*(?:里|中)?\s*)?打开\s*(.+)$/i
+const englishAddress = /^(?:please\s+)?open\s+(.+?)(?:\s+in\s+((?:Microsoft\s+)?Edge)(?:\s+browser)?)?$/i
+
+// URL.parse silently encodes trailing instructions as part of a path. Only
+// dispatch a single conservative ASCII token (or a percent-encoded address).
+const delimiter = /[^a-z0-9._~:/?#\[\]@&=+%$*-]/i
+
+function addressRequest(text) {
+  const command = text.trim().replace(/[。！]$/, '')
+  const chinese = chineseAddress.exec(command)
+  const english = chinese ? null : englishAddress.exec(command)
+  const address = chinese?.[2] ?? english?.[1] ?? ''
+  return { address, edge: Boolean(chinese?.[1] ?? english?.[2]) }
+}
+
+export function withdrawnAddress(text) {
+  const { address } = addressRequest(text)
+  if (!/^(?:https?:\/\/|www\.)/i.test(address)) return false
+  const tail = address.search(delimiter)
+  return tail >= 0 && withdrawn(address.slice(tail))
+}
+
+export function browserAddress(text) {
+  const { address, edge } = addressRequest(text)
+  if (!address || address.length > 2048 || delimiter.test(address)) return null
+  if (/%(?![a-f0-9]{2})|%(?:00|0a|0d)|[?]$/i.test(address)) return null
+  const input = /^www\./i.test(address) ? 'https://' + address : address
+  if (!/^https?:\/\/[^/]/i.test(input)) return null
+  const url = URL.parse(input)
+  if (!url || url.username || url.password) return null
+  return { url: url.href, edge }
+}
+
 export function quickPlan(text, cfg, previous, now = performance.now()) {
   if (!cfg.desktop || !['vision', 'local'].includes(cfg.mode)) return null
   const s = text.trim().replace(/[。.!！]$/, '')
@@ -18,7 +51,11 @@ export function quickPlan(text, cfg, previous, now = performance.now()) {
   const one = (a) => [action(a), done]
   if (more.test(s)) {
     if (cfg.quick !== false && previous && now >= previous.time && now - previous.time < 15000)
-      return one({ name: 'scroll', dy: previous.direction * 200 })
+      return one(
+        previous.axis === 'x'
+          ? { name: 'scroll', dx: previous.direction * 200 }
+          : { name: 'scroll', dy: previous.direction * 200 },
+      )
     // The offline grammar would otherwise interpret "scroll a little more" as down.
     if (cfg.mode === 'local') throw Error('请指定向上或向下滚动')
     return null

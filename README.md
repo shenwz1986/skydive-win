@@ -1,11 +1,17 @@
 # skydive-win
 
-**skydive-win** is a Windows-focused fork of [Open Skydive](https://github.com/Valen-Team/open-skydive) (Apache-2.0). It keeps the original speech/text desktop agent, practice canvas and MCP features and adds full-auto mode, Doubao Seed-Realtime screen streaming, two-mode settings and game/chess automation.
+**skydive-win** is a Windows-focused fork of [Open Skydive](https://github.com/Valen-Team/open-skydive) (Apache-2.0), now rebased on upstream **v0.6.1** plus this fork's realtime, full-auto and game-automation layer.
+
+What this fork adds on top of upstream:
+
+- **Realtime mode** — Doubao Seed-Realtime screen stream (≤2 FPS) with a ~1.1 s spoken trigger, early text parsing, `click2` two-point actions, frame-size/backpressure limits and idle keep-alive.
+- **Full-auto mode** and **two-mode settings** — one switch for desktop control + full auto + realtime; a separate custom mode still exposes all upstream options (auto-run, AX, task review, incremental voice, etc.).
+- **Chess / game helpers** — `click2` move prompts for chess goals and an optional extra-instructions box for board calibration; measured ~2–4 s per decision and 6 legal Xiangqi moves in ~60 s on Windows.
+- **Upstream v0.6.1** — Windows HiDPI/UIPI/SendInput fixes, auto-run for routine steps, checkpointed pause/resume, browser direct navigation, Welcome/startup flow, one-line installers, updater, MCP improvements and more.
 
 - **Chinese guide / 中文说明:** [docs/skydive-win.zh-CN.md](docs/skydive-win.zh-CN.md)
 - **English guide:** [docs/skydive-win.md](docs/skydive-win.md)
 - **Realtime setup:** set `SKYDIVE_REALTIME_API_KEY` in `.env` (never commit it), then choose **Realtime mode** in Control settings.
-- **Measured:** ~2-4 s per realtime decision, ~4-6 s per full move, 6 legal Xiangqi moves in ~60 s on Windows; see the guide for limits and safety notes.
 - **Contributing:** everyone is welcome via **fork + pull request**; see [CONTRIBUTING.md](CONTRIBUTING.md) / [中文贡献指南](CONTRIBUTING.zh-CN.md). Use Issues or Discussions for bugs and ideas.
 
 > The in-app name remains **Open Skydive** for upstream packaging compatibility. The upstream README follows below; upstream download and release links refer to the original project.
@@ -23,6 +29,7 @@
   <a href="https://github.com/Valen-Team/open-skydive/releases/latest"><img src="https://img.shields.io/github/v/release/Valen-Team/open-skydive?style=flat&amp;color=3964FE&amp;labelColor=1E232C" alt="Latest release"></a>
   <a href="#download"><img src="https://img.shields.io/badge/Platforms-macOS%20%7C%20Windows%20%7C%20Linux-3964FE?style=flat&amp;labelColor=1E232C" alt="macOS, Windows and Linux"></a>
   <a href="https://github.com/Valen-Team/open-skydive/actions/workflows/ci.yml"><img src="https://github.com/Valen-Team/open-skydive/actions/workflows/ci.yml/badge.svg" alt="CI"></a>
+  <a href="https://discord.gg/TcVX8ks7bw"><img src="https://img.shields.io/badge/Discord-Join_the_chat-3964FE?style=flat&amp;logo=discord&amp;logoColor=white&amp;labelColor=1E232C" alt="Discord: join the chat"></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/License-Apache_2.0-555555?style=flat&amp;labelColor=1E232C" alt="Apache 2.0"></a>
 </p>
 
@@ -33,12 +40,14 @@
 <a id="product-demo"></a>
 <p align="center">
   <img src="docs/media/open-skydive-demo-en.gif" width="840" alt="Navigate Chrome settings, turn on Rave mode, change two seats to three and move the mouse to take over">
-  <br><a href="docs/media/open-skydive-demo-en.gif?raw=true">Open the 32-second GIF</a> · <a href="https://github.com/Valen-Team/open-skydive/releases/download/v0.5.0/open-skydive-demo-en.mp4"><b>Download the 80-second demo with sound</b></a> (MP4, 12 MB)
+  <br><a href="docs/media/open-skydive-demo-en.gif?raw=true">Open the 32-second GIF</a> · <a href="https://github.com/Valen-Team/open-skydive/releases/download/v0.6.0/open-skydive-demo-en.mp4"><b>Download the 80-second demo with sound</b></a> (MP4, 12 MB)
   <br><sub>Edited desktop footage with synthetic speech, automated approvals and a scripted poster edit.</sub>
 </p>
 
 ## News
 
+- **[v0.6.1](https://github.com/Valen-Team/open-skydive/releases/tag/v0.6.1)** · 2026-12-18 — Try the offline demo in one click. Set up speech, test your mic or connect a model from Welcome. Returning users with a model go straight to the floating bar.
+- **[v0.6.0](https://github.com/Valen-Team/open-skydive/releases/tag/v0.6.0)** · 2026-12-17 — Connect a vision model from the start screen, open a URL directly, and opt into a single approval for consecutive keyboard input.
 - **[v0.5.0](https://github.com/Valen-Team/open-skydive/releases/tag/v0.5.0)** · 2026-12-17 — You can pause or correct a target mid-command in Mandarin. Windows now handles high-DPI screenshots and input focus more reliably.
 - **[v0.4.1 Preview](https://github.com/Valen-Team/open-skydive/releases/tag/v0.4.1)** · 2026-12-16 — Choose Single or Dual at startup, or open the offline practice canvas without an API key.
 - **[v0.4.0](https://github.com/Valen-Team/open-skydive/releases/tag/v0.4.0)** · 2026-12-15 — Added Moon Beat, guided speech pack installation and a model connection test.
@@ -47,21 +56,37 @@
 
 ## Download
 
-Install **Open Skydive 0.5.0** and choose **Open practice canvas**. Offline text exercises need no API key or desktop permissions.
+Install **Open Skydive 0.6.1** and click **Try the demo**. Watch the canvas change colors, update its title and circle a button. No API key or desktop permissions needed.
 
 | Platform | Installer | First launch |
 | --- | --- | --- |
-| macOS · Apple silicon | [Download DMG](https://github.com/Valen-Team/open-skydive/releases/download/v0.5.0/Open-Skydive-0.5.0-mac-arm64.dmg) | Open the disk image and drag **Open Skydive** to **Applications**. This build is not notarized. See the [macOS first-launch steps](docs/packaging.md#macos-first-launch) if Gatekeeper blocks it. |
-| Windows · x64 | [Download EXE](https://github.com/Valen-Team/open-skydive/releases/download/v0.5.0/Open-Skydive-0.5.0-windows-x64.exe) | Run the installer and open **Open Skydive** from Start. Windows may show a SmartScreen prompt for the unsigned installer. |
-| Debian / Ubuntu · x64 | [Download DEB](https://github.com/Valen-Team/open-skydive/releases/download/v0.5.0/open-skydive_0.5.0_amd64.deb) | Install the package and open **Open Skydive** from the applications menu. Desktop control requires X11. |
+| macOS · Apple silicon | [Download DMG](https://github.com/Valen-Team/open-skydive/releases/download/v0.6.1/Open-Skydive-0.6.1-mac-arm64.dmg) | Open the disk image and drag **Open Skydive** to **Applications**. This build is not notarized. See the [macOS first-launch steps](docs/packaging.md#macos-first-launch) if Gatekeeper blocks it. |
+| Windows · x64 | [Download EXE](https://github.com/Valen-Team/open-skydive/releases/download/v0.6.1/Open-Skydive-0.6.1-windows-x64.exe) | Run the installer and open **Open Skydive** from Start. Windows may show a SmartScreen prompt for the unsigned installer. |
+| Debian / Ubuntu · x64 | [Download DEB](https://github.com/Valen-Team/open-skydive/releases/download/v0.6.1/open-skydive_0.6.1_amd64.deb) | Install the package and open **Open Skydive** from the applications menu. Desktop control requires X11. |
 
-[All 0.5.0 downloads](https://github.com/Valen-Team/open-skydive/releases/tag/v0.5.0) · [SHA-256 checksums](https://github.com/Valen-Team/open-skydive/releases/download/v0.5.0/SHA256SUMS.txt) · [Installation and troubleshooting](docs/packaging.md) · [Previous versions](https://github.com/Valen-Team/open-skydive/releases)
+[All 0.6.1 downloads](https://github.com/Valen-Team/open-skydive/releases/tag/v0.6.1) · [SHA-256 checksums](https://github.com/Valen-Team/open-skydive/releases/download/v0.6.1/SHA256SUMS.txt) · [Code signing policy](docs/packaging.md#code-signing-policy) · [Privacy policy](#privacy) · [Installation and troubleshooting](docs/packaging.md) · [Previous versions](https://github.com/Valen-Team/open-skydive/releases)
+
+One-line terminal install (verifies the release SHA-256 before installing):
+
+```sh
+# macOS (Apple silicon) or Linux (x64)
+curl -fsSL https://raw.githubusercontent.com/Valen-Team/open-skydive/main/scripts/install.sh | sh
+
+# macOS with Homebrew
+brew tap valen-team/skydive https://github.com/Valen-Team/open-skydive
+brew install --cask valen-team/skydive/open-skydive
+```
+
+```powershell
+# Windows (64-bit PowerShell)
+irm https://raw.githubusercontent.com/Valen-Team/open-skydive/main/scripts/install.ps1 | iex
+```
 
 <a id="first-run"></a>
 
 ## Try it in a minute
 
-Open **♫ Moon Beat** from the installed practice canvas or [try the online canvas](https://valen-team.github.io/open-skydive/demo/). A [standalone HTML download](https://github.com/Valen-Team/open-skydive/releases/download/v0.5.0/open-skydive.html) works offline.
+Open **♫ Moon Beat** from the installed practice canvas or [try the online canvas](https://valen-team.github.io/open-skydive/demo/). A [standalone HTML download](https://github.com/Valen-Team/open-skydive/releases/download/v0.6.1/open-skydive.html) works offline.
 
 1. **Poster.** Paste the following into **♫ Moon Beat → Poster** and press **Enter**.
 
@@ -82,15 +107,15 @@ Open **♫ Moon Beat** from the installed practice canvas or [try the online can
 
 ## Use a vision model
 
-1. **Choose a mode.** Start with **Single** and enter your DeepSeek API key. By default, **Dual** also shares workspace screenshots and transcripts with Valen to check intent, click targets and results.
-2. **Choose what to share.** Close private windows first. **Allow screenshots and desktop control** shares the entire primary display. To share less, configure your connection under **More settings** first, then select an area.
+1. **Connect a model.** Choose **Connect your desktop**. Use **OpenAI** (default), **DeepSeek** or **Custom endpoint**. [Model setup guide](docs/getting-started.md#model-setup)
+2. **Choose a mode and sharing area.** Start with **Single**. By default, **Dual** also shares workspace screenshots and transcripts with Valen to check intent, click targets and results. Close private windows before sharing. **Allow screenshots and desktop control** shares the entire primary display. Use **Select area** in settings to share a smaller area.
 3. **Give a command.** Type directly, or download the 134 MB speech pack and click the microphone. Focus the target window. Try `Circle the search box` first.
 
-**Pause or exit.** Review the target before each click. Keystrokes go to the focused window. Move the pointer to pause. Press **Esc** once to interrupt or twice within a second to exit desktop control.
+**Review and take over.** In Single and Dual modes, you can [group keyboard approvals](docs/getting-started.md#model-setup) for typed requests. This is off by default. When enabled, each click still needs confirmation, which can also cover the typing that follows. Move the pointer to pause. Press **Esc** once to interrupt or twice within a second to exit desktop control.
 
 <a id="privacy"></a>
 
-**Data and costs.** Vision providers receive screenshots, instructions, transcript fragments and recent actions. API usage may incur charges. With early location enabled, opening the mic sends DeepSeek a screenshot of your primary display. [Setup and troubleshooting](docs/getting-started.md) · [Environment variables](.env.example)
+**Privacy policy, data and costs.** Open Skydive collects no telemetry and will not transfer any information to other networked systems unless specifically requested by the user. When you connect a vision provider, it receives screenshots, instructions, transcript fragments and recent actions (API usage may incur charges; with early location enabled, opening the mic sends DeepSeek a screenshot of your primary display). [Privacy policy](https://valen-team.github.io/open-skydive/start/models-and-privacy/#privacy-policy) · [Code signing policy](docs/packaging.md#code-signing-policy) · [Setup and troubleshooting](docs/getting-started.md) · [Environment variables](.env.example)
 
 <a id="build"></a>
 
@@ -110,16 +135,16 @@ npm start
 
 ## Development and integrations
 
-- [Connect Claude Code, Codex or Cursor over MCP](docs/mcp.md) · [Testing](docs/testing.md) · [Performance](docs/performance.md) · [Build installers](docs/packaging.md#build-from-source)
+- [Connect Claude Code, Codex, Cursor or OpenCode over MCP](docs/mcp.md) · [Testing](docs/testing.md) · [Performance](docs/performance.md) · [Build installers](docs/packaging.md#build-from-source)
 - [Documentation](https://valen-team.github.io/open-skydive/) · [Hugging Face](https://huggingface.co/spaces/Valen-Team/Open-Skydive) · [Valen-Decision](https://github.com/Valen-Team/Valen) · [Roller](https://github.com/Valen-Team/Roller)
 
 Open Skydive is an independent, open-source alternative to [OpenAI Skydive](https://openai.com/index/meet-skydive/) by [Valen Team](https://github.com/Valen-Team). It has no affiliation with OpenAI. [Technical observations](docs/observations.md) · [Apache 2.0 license](LICENSE)
 
 ## Community
 
-### Join the WeChat group
+### Join Discord and WeChat
 
-Scan the code to join the **Open Skydive WeChat group**. Share a desktop task you completed by voice, trade tips or tell us what you’d like to see next.
+Join the [Valen Team Discord](https://discord.gg/TcVX8ks7bw) or scan the code below to join the **Open Skydive WeChat group**. Share a desktop task you completed by voice, trade tips or tell us what you’d like to see next.
 
 <p align="center">
   <a href="docs/media/wechat-group.png"><img src="docs/media/wechat-group-compact.svg" width="172" height="172" alt="Scan with WeChat to join the Open Skydive group"></a>
@@ -140,5 +165,11 @@ Thanks to everyone who writes code, improves the docs and tests desktop workflow
     <td align="center"><a href="https://github.com/FreeCodeBaby"><img src="https://github.com/FreeCodeBaby.png?size=128" width="64" height="64" alt="FreeCodeBaby"><br><sub><b>FreeCodeBaby</b></sub></a></td>
     <td align="center"><a href="https://github.com/o0stinger0o"><img src="https://github.com/o0stinger0o.png?size=128" width="64" height="64" alt="o0stinger0o"><br><sub><b>o0stinger0o</b></sub></a></td>
     <td align="center"><a href="https://github.com/cbbtoagi"><img src="https://github.com/cbbtoagi.png?size=128" width="64" height="64" alt="cbbtoagi"><br><sub><b>cbbtoagi</b></sub></a></td>
+  </tr>
+  <tr>
+    <td align="center"><a href="https://github.com/wenkangwei"><img src="https://github.com/wenkangwei.png?size=128" width="64" height="64" alt="wenkangwei"><br><sub><b>wenkangwei</b></sub></a></td>
+    <td align="center"><a href="https://github.com/brixtonpham"><img src="https://github.com/brixtonpham.png?size=128" width="64" height="64" alt="brixtonpham"><br><sub><b>brixtonpham</b></sub></a></td>
+    <td align="center"><a href="https://github.com/Aaryanxvi"><img src="https://github.com/Aaryanxvi.png?size=128" width="64" height="64" alt="Aaryanxvi"><br><sub><b>Aaryanxvi</b></sub></a></td>
+    <td align="center"><a href="https://github.com/yumestk"><img src="https://github.com/yumestk.png?size=128" width="64" height="64" alt="yumestk"><br><sub><b>yumestk</b></sub></a></td>
   </tr>
 </table>

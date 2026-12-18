@@ -1,8 +1,12 @@
 import { cancelled, unfinished } from './voice-intent.mjs'
+import { amendSpeech, awaitingReplacement } from './voice-flow.mjs'
 
 // A stalled decoder must not keep an approved input queued indefinitely.
 // This is a watchdog, not a speech endpoint or permission to resume.
 const holdWatchdogMs = 3000
+// Cap settled partial-stage remote decisions per turn so growing or noisy ASR
+// partials cannot trigger unbounded requests. Final transcripts always run.
+const maxPartialDecisions = 4
 
 // Only whole control utterances bypass classification. "Cancel saving" can
 // change one step of an existing task, and "click Stop" can name a button.
@@ -148,23 +152,31 @@ export class SpeechTurns {
       if (final) this.discardSegment = false
       return
     }
+    const raw = text
     const turn = this.current && !this.current.committed ? this.current : this.begin()
     clearTimeout(turn.wait)
     // A clear stop on the next ASR segment overrides a dangling "click" or "then".
-    if (turn.assess && localControl(text)) {
-      if (final) return this.finish(turn, text)
-      return this.partial(text, turn)
-    }
-    if (!turn.assess && turn.draft && final && cancelled(text.trim())) {
-      this.reset()
-      return this.stop()
+    if (turn.assess && localControl(raw)) {
+      if (final) return this.finish(turn, raw)
+      return this.partial(raw, turn)
     }
     if (turn.prefix) {
-      const gap = /[a-z]$/i.test(turn.prefix) && /^[a-z]/i.test(text) ? ' ' : ''
+      const gap = /不对$/.test(turn.prefix) || (/[a-z]$/i.test(turn.prefix) && /^[a-z]/i.test(text)) ? ' ' : ''
       text = turn.prefix + gap + text
     }
     if (!final) return this.partial(text, turn)
-    if (turn.draft && (unfinished(text) || turn.flow?.awaitingReplacement?.(text))) {
+    const declinedRepair = /^no[。.!！?？]*$/i.test(raw.trim()) && awaitingReplacement(turn.prefix)
+    if (
+      (turn.prefix || (turn.draft && !turn.assess)) &&
+      (declinedRepair || cancelled(raw.trim()) || (turn.prefix && cancelled(text.trim())))
+    ) {
+      const started = !!turn.flow?.started
+      this.reset()
+      if (!turn.assess || started) return this.stop()
+      return
+    }
+    const waitingRepair = turn.flow ? turn.flow.awaitingReplacement(text) : awaitingReplacement(text)
+    if (waitingRepair || (turn.draft && unfinished(text))) {
       turn.prefix = text.replace(/[。.!！]$/, '')
       // The endpoint can revise the last partial. Retire its verdict and
       // debounce before waiting for the rest of the same utterance.
@@ -218,8 +230,17 @@ export class SpeechTurns {
         return
       }
       if (turn.assessmentText) turn.flow?.freeze({ discardLookup: true })
-      turn.assessmentText = candidate
       turn.assessmentAccepted = false
+      if (unfinished(candidate) || awaitingReplacement(candidate)) {
+        turn.decision?.abort()
+        turn.assessmentText = undefined
+        return
+      }
+      turn.assessmentText = candidate
+      if ((turn.partialDecisions ?? 0) >= maxPartialDecisions) {
+        turn.decision?.abort()
+        return
+      }
       this.check(turn, candidate, false)
       return
     }
@@ -269,12 +290,19 @@ export class SpeechTurns {
         if (result !== 'background') this.submit(text, result)
         return
       }
-      if (result === 'start' && !turn.committed) {
-        turn.assessmentAccepted = true
-        this.preparePartial(turn, turn.latestText ?? text)
+      if (!turn.committed) {
+        turn.partialDecisions = (turn.partialDecisions ?? 0) + 1
+        if (result === 'start') {
+          turn.assessmentAccepted = true
+          this.preparePartial(turn, turn.latestText ?? text)
+        }
       }
     } catch {
-      if (!job.signal.aborted && turn === this.current && final) {
+      if (!job.signal.aborted && turn === this.current) {
+        if (!final) {
+          turn.partialDecisions = (turn.partialDecisions ?? 0) + 1
+          return
+        }
         this.pauseHeld(turn)
         turn.flow?.reject()
         turn.draft?.cancel()
@@ -300,13 +328,15 @@ export class SpeechTurns {
   }
 
   commit(turn, text) {
-    turn.draft?.seal(text)
+    const edit = amendSpeech(text)
+    const revised = edit.revised ? edit.text : text
+    turn.draft?.seal(revised)
     this.preview.cancel()
     this.transcript('', true)
     this.timing('speechEndpoint', turn.start)
     turn.flow?.finish(text)
     if (turn.flow?.started || turn.flow?.closed) return
-    this.submit(text)
+    this.submit(turn.flow?.finalText ?? revised)
   }
 
   cancel(turn) {
