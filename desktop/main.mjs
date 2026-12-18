@@ -1,4 +1,5 @@
 import { createHash } from 'node:crypto'
+import { appendFileSync, writeFileSync } from 'node:fs'
 import { delay, ocrTarget } from '../src/actions.mjs'
 import { checkReplan, checkRisk, confirmListSelection, stepEvidence, createDecider, decideSpeech, decisionReviewer, expectedEffect, routeSpeech } from './dual-brain.mjs'
 import { decisionProvider, developmentDecisions } from './decision-provider.mjs'
@@ -35,6 +36,7 @@ import { MAC_SETTINGS_URLS, runDoctor } from './doctor.mjs'
 import { modelFiles } from './speech.mjs'
 import { startBridge } from './bridge.mjs'
 import { claimSingleInstance, revealWindow } from './single-instance.mjs'
+import { RealtimeScreenPlanner } from './realtime-video.mjs'
 
 const { app, BrowserWindow, Menu, globalShortcut, ipcMain, screen, shell, systemPreferences } = electron
 const screenshotSize = (frame) => electron.nativeImage.createFromDataURL(frame).getSize()
@@ -468,8 +470,131 @@ async function planNativeDual(task, scene, run, signal, retried = false) {
   })
 }
 
+const realtimeAgents = new Map()
+
+function realtimeLog(kind, detail = '') {
+  try {
+    const file = join(app.getPath('userData'), 'realtime.log')
+    appendFileSync(file, `${new Date().toISOString()} ${kind} ${typeof detail === 'string' ? detail : JSON.stringify(detail)}\n`)
+  } catch {}
+}
+
+async function realtimeCapture(signal) {
+  const url = await image(signal, true)
+  const source = electron.nativeImage.createFromDataURL(url)
+  if (source.isEmpty()) return url
+  const size = source.getSize()
+  const landscape = size.width >= size.height
+  const scale = Math.min(1, (landscape ? 1280 : 720) / size.width, (landscape ? 720 : 1280) / size.height)
+  let photo =
+    scale < 1
+      ? source.resize({
+          width: Math.max(1, Math.round(size.width * scale)),
+          height: Math.max(1, Math.round(size.height * scale)),
+          quality: 'good',
+        })
+      : source
+  let quality = 70
+  let jpeg = photo.toJPEG(quality)
+  while (jpeg.length > 90 * 1024 && quality > 40) {
+    quality -= 10
+    jpeg = photo.toJPEG(quality)
+  }
+  for (let i = 0; jpeg.length > 90 * 1024 && i < 2; i++) {
+    const current = photo.getSize()
+    photo = photo.resize({
+      width: Math.max(1, Math.round(current.width * 0.8)),
+      height: Math.max(1, Math.round(current.height * 0.8)),
+      quality: 'good',
+    })
+    jpeg = photo.toJPEG(55)
+  }
+  if (process.env.SKYDIVE_REALTIME_SAVE === '1') {
+    try {
+      writeFileSync(join(app.getPath('userData'), 'realtime-frame.jpg'), jpeg)
+    } catch {}
+  }
+  return 'data:image/jpeg;base64,' + jpeg.toString('base64')
+}
+
+function realtimeInstructions(task) {
+  const goal = typeof task.goal === 'string' ? task.goal : JSON.stringify(task.goal)
+  const extra = task.config.instructions ? `\n用户补充指令：${task.config.instructions}` : ''
+  const chess = /象棋|国际象棋|五子棋|围棋|军棋|chess|xiangqi/i.test(goal)
+  const red = /红方|红棋|\bred\b/i.test(goal)
+  const chessHint = chess
+    ? `\n这是棋类/回合制游戏：${red ? '你执红方（棋盘下方红色棋子），只移动红方棋子。' : ''}走棋时用 click2 一次给出完整棋步（起点棋子→落点），系统会依次点两次并等待；如果轮到对手或画面没有变化，输出 {"action":"wait","ms":900} 等对手走完；不要连续走两步。\n`
+    : ''
+  return (
+    `你正在通过实时屏幕画面控制电脑。任务目标：${goal}。\n` +
+    '每次用户说“继续”“下一步”“该你走了”（或说 Continue）时，先看最新画面，然后只输出一行 JSON 动作，不要输出解释或别的文字。\n' +
+    '可用动作（JSON）：\n' +
+    '{"action":"click","x":500,"y":400}\n' +
+    '{"action":"double_click","x":500,"y":400}\n' +
+    '{"action":"right_click","x":500,"y":400}\n' +
+    '{"action":"move","x":500,"y":400}\n' +
+    '{"action":"drag","x":100,"y":100,"x2":500,"y2":500}\n' +
+    '{"action":"scroll","dy":-600}\n' +
+    '{"action":"type","text":"hello"}\n' +
+    '{"action":"key","key":"enter"}\n' +
+    '{"action":"click2","x":500,"y":500,"x2":500,"y2":400,"wait":1200}\n' +
+    '{"action":"done","text":"完成说明"}\n' +
+    '坐标使用可见区域内的 0-1000 归一化坐标（左上 0,0，右下 1000,1000）。每轮输出一个能推进任务的实际动作；如果轮到对手或画面正在加载，可输出 wait 等待；需要连续多步时下一轮继续。click2 表示依次点击两处（例如先选棋子再点落点），随后等待 wait 毫秒。' +
+    chessHint +
+    extra
+  )
+}
+
+async function realtimePlan(task, signal) {
+  const key = config.realtimeKey
+  if (!key) throw Error('未配置豆包语音 API Key（SKYDIVE_REALTIME_API_KEY）')
+  let agent = realtimeAgents.get(task.activity)
+  if (!agent) {
+    agent = new RealtimeScreenPlanner({
+      apiKey: key,
+      model: config.realtimeModel,
+      captureFrame: (captureSignal) => realtimeCapture(captureSignal),
+      onLog: (kind, detail) => {
+        realtimeLog(kind, detail)
+        if (kind === 'turn.error') session.update('thinking', '实时模型未返回动作，重试…')
+      },
+      onEvent: (event) => {
+        if (event.type === 'session.created') session.update('thinking', '实时模型已连接，观察屏幕…')
+        else if (event.type === 'response.created') session.update('thinking', '实时模型思考中…')
+        else if (event.type === 'error') realtimeLog('event.error', JSON.stringify(event.error ?? event))
+        if (event.type !== 'response.output_audio.delta' && event.type !== 'response.output_text.delta')
+          realtimeLog('event', event.type)
+      },
+      onError: (error) => {
+        realtimeLog('capture.error', error?.message ?? String(error))
+        if (process.env.SKYDIVE_TIMINGS === '1') console.info('realtimeCapture', error?.message ?? String(error))
+      },
+    })
+    realtimeAgents.set(task.activity, agent)
+  }
+  // The realtime loop owns the frame stream; reuse its last frame digest as
+  // the observation hash so no second capture competes with it.
+  try {
+    const actions = await agent.plan({ instructions: realtimeInstructions(task), signal })
+    task.observe?.({ hash: agent.lastFrameHash ?? 'realtime-' + Date.now() })
+    return actions
+  } catch (error) {
+    finishRealtimeTask(task)
+    throw error
+  }
+}
+
+function finishRealtimeTask(task) {
+  const agent = realtimeAgents.get(task?.activity)
+  if (!agent) return
+  realtimeLog('finish', task?.activity ?? '')
+  realtimeAgents.delete(task.activity)
+  agent.close()
+}
+
 const host = {
   timing,
+  finishTask: finishRealtimeTask,
   focusToken,
   watchPlanning({ frame, compact, initialFocus, ...options }) {
     // Local only. Reuse the speech sampler when active, but require each
@@ -563,6 +688,7 @@ const host = {
     executedActions.set(task.activity, { action, scene: decisionScenes.get(task.activity) })
   },
   async plan(task, signal) {
+    if (task.config.realtime) return await realtimePlan(task, signal)
     const flow = task.flow
     let feedback
     if (flow) {

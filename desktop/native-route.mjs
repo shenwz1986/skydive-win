@@ -30,6 +30,33 @@ export function nativePlanner(slot, provider, screenshotSize) {
 
 export function executionSettings(options, config, textVerifier = false, fastDecider = false) {
   if (!['vision', 'local'].includes(options.mode)) throw Error('未知的后端')
+  if (options.desktop === true && options.realtime === true && !options.guide) {
+    if (!config.realtimeKey) throw Error('未配置豆包语音 API Key（SKYDIVE_REALTIME_API_KEY）')
+    return {
+      mode: 'vision',
+      modelSlot: 'realtime',
+      brain: 'single',
+      fastDecision: false,
+      desktop: true,
+      region: options.region ?? null,
+      guide: false,
+      quick: false,
+      speed: 'fast',
+      instructions: String(options.instructions ?? '')
+        .trim()
+        .slice(0, 1200),
+      localOcr: false,
+      verifyGoal: false,
+      reviseGoal: false,
+      autoApprove: true,
+      realtime: true,
+      fastClicks: true,
+      countdown: false,
+      incremental: false,
+      continuous: false,
+      prelocate: false,
+    }
+  }
   const vision = options.mode === 'vision'
   const modelSlot = vision ? (options.modelSlot ?? defaultVisionSlot(config)) : 'primary'
   if (!planners.has(modelSlot)) throw Error('所选模型未配置，请检查设置')
@@ -38,9 +65,12 @@ export function executionSettings(options, config, textVerifier = false, fastDec
     throw Error('所选模型未配置，请检查设置')
   const native = vision && !provider.textOnly
   if (options.brain != null && !['single', 'dual'].includes(options.brain)) throw Error('未知的执行模式')
-  const dual = native && options.brain === 'dual'
-  const fastDecision = dual && fastDecider && modelSlot !== 'valen' && !options.guide
   const desktop = options.desktop === true
+  const realtime = desktop && options.realtime === true && !options.guide
+  if (realtime && !config.realtimeKey) throw Error('未配置豆包语音 API Key（SKYDIVE_REALTIME_API_KEY）')
+  const autoApprove = desktop && !options.guide && (options.autoApprove === true || realtime)
+  const dual = native && options.brain === 'dual' && !autoApprove
+  const fastDecision = dual && fastDecider && modelSlot !== 'valen' && !options.guide
   const settings = {
     mode: options.mode,
     modelSlot,
@@ -57,8 +87,10 @@ export function executionSettings(options, config, textVerifier = false, fastDec
     localOcr: desktop && (vision ? provider.textOnly : options.localOcr === true),
     verifyGoal: !!(options.verifyGoal && textVerifier && provider.textOnly && !options.guide),
     reviseGoal: !!(vision && !options.guide && (provider.textOnly || fastDecision)),
-    fastClicks: desktop && !dual && options.fastClicks === true,
-    countdown: !dual && options.countdown !== false,
+    autoApprove,
+    realtime,
+    fastClicks: desktop && !dual && (options.fastClicks === true || autoApprove),
+    countdown: !dual && options.countdown !== false && !autoApprove,
   }
   settings.incremental = vision && !settings.verifyGoal && (options.incremental ?? native) === true
   settings.continuous = native && options.continuous !== false && supportsFlow(settings)
@@ -69,6 +101,12 @@ export function executionSettings(options, config, textVerifier = false, fastDec
     !settings.guide &&
     options.prelocate === true
   if (settings.continuous) settings.fastClicks = settings.countdown = false
+  if (realtime) {
+    settings.incremental = false
+    settings.continuous = false
+    settings.prelocate = false
+    settings.verifyGoal = false
+  }
   return settings
 }
 

@@ -111,7 +111,7 @@ test('macOS shortcuts enforce the allowlist and refuse delivery while modifiers 
     ['key', 6, false, (1 << 20) | (1 << 17)],
   ])
   assert.throws(() => driver.key('primary+v'))
-  assert.throws(() => driver.key('a'))
+  assert.throws(() => driver.key('alt+tab'))
   env.pressed.add(55)
   assert.throws(() => driver.key('enter'))
   assert.equal(env.events.length, 2)

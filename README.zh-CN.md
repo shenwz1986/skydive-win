@@ -1,3 +1,17 @@
+# skydive-win
+
+**skydive-win** 是 [Open Skydive](https://github.com/Valen-Team/open-skydive)（Apache-2.0）的 Windows 修改版：保留原有的语音/文字控制桌面、练习画布与 MCP 能力，并新增全自动模式、豆包 Seed-Realtime 实时屏幕流、双模式设置和棋类/游戏自动化支持。
+
+- **中文说明（详细）:** [docs/skydive-win.zh-CN.md](docs/skydive-win.zh-CN.md)
+- **English guide:** [docs/skydive-win.md](docs/skydive-win.md)
+- **实时模式配置:** 在 `.env` 中填写 `SKYDIVE_REALTIME_API_KEY`（不要提交），然后到控制设置选择 **实时模式**。
+- **实测:** 单轮实时决策约 2–4 秒，完整落子约 4–6 秒，约 60 秒完成 6 个合法象棋红方回合（Windows）；限制与安全说明见文档。
+- **参与贡献:** 任何人均可通过 **Fork + Pull Request** 参与；见 [CONTRIBUTING.zh-CN.md](CONTRIBUTING.zh-CN.md) / [English](CONTRIBUTING.md)，问题与想法可用 Issues 或 Discussions。
+
+> 为兼容上游打包与安装路径，应用内名称仍为 **Open Skydive**。下面是上游 README；其中的下载与 Release 链接指向原项目。
+
+---
+
 <p align="center">
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="docs/media/wordmark-dark.svg">
@@ -12,22 +26,30 @@
   <a href="LICENSE"><img src="https://img.shields.io/badge/License-Apache_2.0-555555?style=flat&amp;labelColor=1E232C" alt="Apache 2.0"></a>
 </p>
 
-<a id="product-demo"></a>
-<p align="center">
-  <a href="docs/media/open-skydive-demo-zh.mp4?raw=true"><img src="docs/media/open-skydive-demo-zh.gif" width="840" alt="Open Skydive 演示预览：Chrome 设置双脑在说话结束前点击、RIPPLE16 打开电音模式、移动鼠标立即接管暂停"></a>
-  <br><a href="docs/media/open-skydive-demo-zh.mp4?raw=true"><b>▶ 观看 80 秒有声演示</b></a>
-  <br><sub>实录剪辑，配中文字幕，涵盖 Chrome 设置双脑、RIPPLE16、Excalidraw、选座改口、LibreOffice Impress、JupyterLab 与鼠标接管。语音片段使用合成口令并由脚本自动确认，海报编辑由脚本提交本地指令。</sub>
-</p>
-
 <p align="center"><b>边说边操作，随时接管桌面。</b><br>用中文或英文控制桌面，也可以打字。语音在本机识别，点击前由你确认。</p>
 
-<p align="center"><a href="README.md">English</a> · <b>简体中文</b>　<a href="#download">下载安装</a> · <a href="#first-run">立即体验</a> · <a href="#workflows">实录演示</a> · <a href="#build">从源码运行</a> · <a href="docs/getting-started.zh-CN.md">图文指南</a> · <a href="#mcp">MCP</a></p>
+<p align="center"><a href="README.md">English</a> · <b>简体中文</b>　<a href="#news">版本动态</a> · <a href="#download">下载安装</a> · <a href="#first-run">立即体验</a> · <a href="#build">从源码运行</a> · <a href="docs/getting-started.zh-CN.md">图文指南</a> · <a href="#mcp">MCP</a></p>
+
+<a id="product-demo"></a>
+<p align="center">
+  <img src="docs/media/open-skydive-demo-zh.gif" width="840" alt="连续切换 Chrome 设置，打开电音模式，把两人连座改成三人连座，最后移动鼠标接管桌面">
+  <br><a href="docs/media/open-skydive-demo-zh.gif?raw=true">查看 32 秒动图</a> · <a href="https://github.com/Valen-Team/open-skydive/releases/download/v0.5.0/open-skydive-demo-zh.mp4"><b>下载 80 秒有声演示</b></a>（MP4，约 12 MB）
+  <br><sub>桌面实录剪辑，使用合成语音和脚本确认。海报编辑由脚本提交本地指令。</sub>
+</p>
+
+<a id="news"></a>
+
+## News · 版本动态
+
+- **[v0.5.0](https://github.com/Valen-Team/open-skydive/releases/tag/v0.5.0)** · 2026-12-17　用中文下指令时，可以停顿后继续说，也可以中途改口。改进了 Windows 高分屏截图和输入焦点处理。
+- **[v0.4.1 预览版](https://github.com/Valen-Team/open-skydive/releases/tag/v0.4.1)** · 2026-12-16　启动页可选单脑或双脑，也可以直接进入离线练习，无需密钥。
+- **[v0.4.0](https://github.com/Valen-Team/open-skydive/releases/tag/v0.4.0)** · 2026-12-15　新增「夜航现场」练习、语音包安装引导和模型连接测试。
 
 <a id="download"></a>
 
 ## 下载安装
 
-**Open Skydive 0.5.0**已包含桌面运行环境。安装后打开应用，点 **进入练习画布**，无需密钥或授权即可离线完成第一项任务。
+安装 **Open Skydive 0.5.0** 后，点 **进入练习画布**。离线文字练习无需 API 密钥或桌面权限。
 
 | 平台 | 安装包 | 首次打开 |
 | --- | --- | --- |
@@ -52,50 +74,25 @@
    核对黄色底色、**08.24** 和唱片上的贴纸。点 **导出** 保存可编辑的海报。
 2. **换连座。** 点 **选座**，先输入 `选两个连座，越靠前越好`，再输入 `我们三个人坐第三排中间`，核对座位从 **A4–A5** 换到 **C4–C6**。
 
-[![安装版首次打开、改海报和换三个连座](docs/media/first-run-zh.jpg)](docs/media/first-run-zh.mp4?raw=true)
-
-[观看上手演示](docs/media/first-run-zh.mp4?raw=true) · 在安装版应用中由脚本输入文字指令。
-
 <a id="local"></a>
 
-### 安装后，试一次不需要密钥的桌面操作
+### 用本地指令控制浏览器
 
 1. 下载[徒步手册](docs/field-guide-zh.html?raw=true)，用浏览器打开。在应用画布点 **控制电脑 → 框选工作区**，框住网页。
 2. 选 **本地指令**，关闭 **只标注，不操作**，点 **开启主屏控制**。
 3. 点击网页让它获得焦点。在浮动条输入 `查找，然后输入“日落山脊”`，按 Enter 并逐步确认。你会看到出发时间 **17:40**。
 
-<a id="workflows"></a>
-<p align="center">
-  <a href="docs/moon-beat/moon-beat.mp4?raw=true"><img src="docs/moon-beat/preview.gif" width="672" alt="给旋律加上鼓点和贝斯，在 Excalidraw 修改演出海报，再换成三个连座"></a>
-  <br><strong>MOON BEAT · 加鼓点、改海报，再给临时加入的朋友换个座</strong>
-  <br><a href="docs/moon-beat/moon-beat.mp4?raw=true"><b>▶ 有声合辑 · 35 秒</b></a> &nbsp;·&nbsp; <a href="docs/moon-beat/README.md#zh">原速分段与素材</a>
-  <br><sub>桌面实录剪辑 · 编曲和模拟选座使用合成中文语音 · 海报编辑由脚本提交指令</sub>
-</p>
+## 使用视觉模型
 
-## 全程语音操作
+1. **选模式**　先选 **单脑**，填写 DeepSeek API 密钥。**双脑** 默认还会把工作区截图和语音转写发给 Valen，核对意图、点击位置和操作结果。
+2. **选范围**　先关闭敏感窗口。点 **允许截图并开启桌面控制** 会共享整个主屏。只想分享某个区域，请改从 **更多设置 → 模型连接** 填写密钥，再框选工作区。
+3. **下指令**　可以直接打字。想用语音，先下载约 134 MB 的中英文语音包，再点麦克风。让目标窗口获得焦点，先试试 `圈出搜索框`。
 
-<table>
-  <tr>
-    <td width="50%" valign="top">
-      <a href="docs/media/impress-voice.mp4?raw=true"><img src="docs/media/impress-voice.gif" width="440" alt="在 LibreOffice Impress 中口述标题、重排照片并放映演示文稿"></a>
-      <br><a href="docs/media/impress-voice.mp4?raw=true"><strong>▶ PPT 编辑 · 94 秒</strong></a>
-      <br><sub>17 条口令 · 37 个动作</sub>
-      <p>在 Impress 口述四页标题，重排照片，保存后逐页放映。</p>
-      <a href="docs/examples/Studio.pptx?raw=true">下载原稿</a> · <a href="docs/examples/Chasing-light.pptx?raw=true">查看成稿</a>
-    </td>
-    <td width="50%" valign="top">
-      <a href="docs/media/jupyter-voice.mp4?raw=true"><img src="docs/media/jupyter-voice.gif" width="440" alt="在 JupyterLab 逐格运行代码，导出苹果与微软的股价对比图表"></a>
-      <br><a href="docs/media/jupyter-voice.mp4?raw=true"><strong>▶ 股价分析 · 67 秒</strong></a>
-      <br><sub>7 条口令 · 21 个动作</sub>
-      <p>在 JupyterLab 逐格运行代码，导出苹果与微软 22 年的股价对比图。</p>
-      <a href="docs/examples/Study.ipynb?raw=true">Notebook</a> · <a href="docs/examples/Report.html?raw=true">报告</a>
-    </td>
-  </tr>
-</table>
+**接管与退出**　点击前核对位置，键盘输入会发到当前焦点窗口。移动鼠标暂停。按一次 **Esc** 中断当前任务，一秒内按两次 **Esc** 退出桌面控制。
 
-两段均为 Linux X11 原速实录。Open Skydive 在本机识别英文合成语音，用 OCR 定位菜单。录制时由脚本核对并批准动作，日常使用时由你确认。
+<a id="privacy"></a>
 
-[按时间查看全部 24 条口令](docs/examples/voice-commands.md) · [跟着视频操作](docs/getting-started.zh-CN.md#demos)
+**数据与费用**　使用视觉模型时，服务商会收到截图、指令、转写片段和近期操作，可能计费。若开启提前定位，打开麦克风时就会向 DeepSeek 发送一张主屏截图。[模型配置、权限与排障](docs/getting-started.zh-CN.md) · [环境变量](.env.example)
 
 <a id="build"></a>
 
@@ -110,20 +107,6 @@ npm ci
 npx install-electron
 npm start
 ```
-
-**复现 PPT 和 JupyterLab**　从练习画布进入 **控制电脑**，选 **本地指令** 并启用 **本地文字定位**。准备好语音包、英文菜单和 Tesseract 英文数据即可，无需 API 密钥。[分步操作](docs/getting-started.zh-CN.md#demos)
-
-**在 0.5.0 安装版或源码版中使用视觉模型**
-
-1. **选模式**　先选 **单脑**，填写 DeepSeek API 密钥。**双脑** 默认还会把工作区截图和语音转写发给 Valen，核对意图、点击位置和操作结果。
-2. **选范围**　先关闭敏感窗口。点 **允许截图并开启桌面控制** 会共享整个主屏。只想分享某个区域，请改从 **更多设置 → 模型连接** 填写密钥，再框选工作区。
-3. **下指令**　可以直接打字。想用语音，先下载约 134 MB 的中英文语音包，再点麦克风。让目标窗口获得焦点，先试试 `圈出搜索框`。
-
-**接管与退出**　点击前核对位置，键盘输入会发到当前焦点窗口。移动鼠标暂停。按一次 **Esc** 中断当前任务，一秒内按两次 **Esc** 退出桌面控制。
-
-<a id="privacy"></a>
-
-**数据与费用**　使用视觉模型时，服务商会收到截图、指令、转写片段和近期操作，可能计费。若开启提前定位，打开麦克风时就会向 DeepSeek 发送一张主屏截图。[模型配置、权限与排障](docs/getting-started.zh-CN.md) · [环境变量](.env.example)
 
 <a id="mcp"></a>
 
@@ -156,6 +139,8 @@ Open Skydive 是 [Valen Team](https://github.com/Valen-Team) 独立开发的 [Op
     <td align="center"><a href="https://github.com/yuhangzang"><img src="https://github.com/yuhangzang.png?size=128" width="64" height="64" alt="yuhangzang"><br><sub><b>yuhangzang</b></sub></a></td>
     <td align="center"><a href="https://github.com/caseclose"><img src="https://github.com/caseclose.png?size=128" width="64" height="64" alt="caseclose"><br><sub><b>caseclose</b></sub></a></td>
     <td align="center"><a href="https://github.com/qiaowoo"><img src="https://github.com/qiaowoo.png?size=128" width="64" height="64" alt="qiaowoo"><br><sub><b>qiaowoo</b></sub></a></td>
+    <td align="center"><a href="https://github.com/FreeCodeBaby"><img src="https://github.com/FreeCodeBaby.png?size=128" width="64" height="64" alt="FreeCodeBaby"><br><sub><b>FreeCodeBaby</b></sub></a></td>
+    <td align="center"><a href="https://github.com/o0stinger0o"><img src="https://github.com/o0stinger0o.png?size=128" width="64" height="64" alt="o0stinger0o"><br><sub><b>o0stinger0o</b></sub></a></td>
     <td align="center"><a href="https://github.com/cbbtoagi"><img src="https://github.com/cbbtoagi.png?size=128" width="64" height="64" alt="cbbtoagi"><br><sub><b>cbbtoagi</b></sub></a></td>
   </tr>
 </table>

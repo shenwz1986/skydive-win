@@ -9,6 +9,7 @@ export const COUNTDOWN_MS = 2500
 export function canCountdown(a, config) {
   return (
     config.desktop === true &&
+    config.autoApprove !== true &&
     config.countdown !== false &&
     !config.continuous &&
     config.brain !== 'dual' &&
@@ -28,6 +29,7 @@ export const defaults = Object.freeze({
   instructions: '',
   guide: false,
   fastClicks: false,
+  autoApprove: false,
   countdown: true,
   verifyGoal: false,
   reviseGoal: false,
@@ -116,6 +118,7 @@ function checkModelStep(task, a, config) {
   const last = task.history.slice(-2)
   const repeated =
     !clicks.has(a.name) && last.length === 2 && last.every((old) => describe(old) === describe(a))
+  if (config.autoApprove) return
   if (repeated || repeatedInput(task.history, a)) throw Error('检测到连续重复的动作，请接管或换个说法')
 }
 
@@ -144,19 +147,29 @@ function oneInteraction(batch) {
 }
 
 // Share the same validation for ordinary JSON and a completed stream suffix.
-function modelBatch(batch, adaptive, before, frame) {
+function modelBatch(batch, adaptive, before, frame, config) {
   if (batch.slice(0, -1).some((a) => a.name === 'done')) throw Error('结束动作必须排在最后')
   // An input must be observed before a completion claim can be trusted.
   if (batch.at(-1)?.name === 'done' && batch.some(isInput)) batch.pop()
   const next = adaptive ? oneInteraction(batch) : batch
-  if (adaptive && before != null && (frame == null || frame === before) && next.some(isInput))
+  if (
+    !config?.autoApprove &&
+    adaptive &&
+    before != null &&
+    (frame == null || frame === before) &&
+    next.some(isInput)
+  )
     throw Error('未观察到界面变化，无法确认操作结果，请检查屏幕')
   return next
 }
 
-function batchSignature(task) {
+function batchSignature(task, config) {
   const signature = JSON.stringify(task.pending.map((a) => [describe(a), a[ocrTarget]]))
-  if (task.previousBatch === signature && (task.repeatedBatch || task.pending.some((a) => a.name === 'type')))
+  if (
+    !config?.autoApprove &&
+    task.previousBatch === signature &&
+    (task.repeatedBatch || task.pending.some((a) => a.name === 'type'))
+  )
     throw Error('检测到连续重复的动作，请接管或换个说法')
   return signature
 }
@@ -256,7 +269,7 @@ async function modelPlan(host, task, config, memory, signal, inputHeld) {
   const plan = await untilAbort(planning, signal)
   signal.throwIfAborted()
   turn.select(plan)
-  const next = modelBatch(plan.map(action), adaptive && !config.guide, before, frame)
+  const next = modelBatch(plan.map(action), adaptive && !config.guide, before, frame, config)
   task.adaptive = adaptive
   task.focus = focus
   task.frame = frame
@@ -300,9 +313,11 @@ export class Session {
 
   stop(message = '已停止') {
     this.scroll = null
+    const task = this.task
     this.interrupt()
     this.update('idle', message)
     this.task = null
+    if (task) this.host.finishTask?.(task)
   }
 
   forget() {
@@ -546,6 +561,7 @@ export class Session {
         }
         this.interrupt()
         this.update('error', error.message || '操作中断')
+        this.host.finishTask?.(task)
         this.task = null
         return
       }
@@ -567,7 +583,9 @@ export class Session {
       }
       if (!task.pending.length) {
         const signal = parent
-        if (++task.rounds > 12) throw Error('达到 12 轮上限，请确认进度后再继续')
+        const maxRounds = cfg.autoApprove ? 500 : 12
+        if (++task.rounds > maxRounds)
+          throw Error(cfg.autoApprove ? '达到 500 轮上限' : '达到 12 轮上限，请确认进度后再继续')
         this.update('thinking', task.revisions?.at(-1) ?? task.goal)
         signal.throwIfAborted()
         task.activity.route = 'local'
@@ -583,7 +601,7 @@ export class Session {
         signal.throwIfAborted()
         task.pending = next
         if (!task.pending.length) throw Error('没有可执行的动作')
-        if (!task.local) signature = batchSignature(task)
+        if (!task.local) signature = batchSignature(task, cfg)
         if (
           cfg.guide &&
           task.pending.some((a) => !visibleOnly.has(a.name === 'locate' ? a.gesture : a.name))
@@ -613,10 +631,13 @@ export class Session {
         this.remember(task, a.text)
         this.update('done', a.text)
         parent.throwIfAborted()
+        this.host.finishTask?.(task)
         this.controller = this.task = null
         return
       }
-      if (task.history.length >= 36) throw Error('已达到 36 步上限')
+      const maxSteps = cfg.autoApprove ? 5000 : 36
+      if (task.history.length >= maxSteps)
+        throw Error(cfg.autoApprove ? '已达到 5000 步上限' : '已达到 36 步上限')
       const focus =
         cfg.desktop && !visibleOnly.has(a.name)
           ? task.local
@@ -685,8 +706,8 @@ export class Session {
         if (suffix) {
           // A streamed click may be followed by one field edit. Keep
           // exactly the same one-interaction boundary as a JSON plan.
-          task.pending = modelBatch(suffix, task.adaptive && !cfg.guide, task.before, task.frame)
-          signature = batchSignature(task)
+          task.pending = modelBatch(suffix, task.adaptive && !cfg.guide, task.before, task.frame, cfg)
+          signature = batchSignature(task, cfg)
         }
         if (a.name !== 'wait') {
           // The approval badge masks the point. Remove it before looking

@@ -111,12 +111,21 @@
         <h2>控制设置</h2>
         <button id="closeSettings" class="icon" title="关闭设置"><i data-icon="close"></i></button>
       </div>
-      <div class="setting"><label for="target">操作范围</label>
+      <div class="setting"><label for="profile">使用模式</label>
+        <select id="profile">
+          <option value="realtime">实时模式（豆包实时屏幕流 · 全自动）</option>
+          <option value="custom">自定义模式</option>
+        </select></div>
+      <p id="realtimeNote" hidden>自动启用：桌面控制、豆包 Seed-Realtime 屏幕流（2 FPS）、全自动跳过确认、单脑、快速。只需选择操作区域并输入任务。</p>
+      <label class="setting" id="realtimeExtraBox" for="realtimeInstructions" hidden>补充说明（可选）
+        <textarea id="realtimeInstructions" maxlength="1200" rows="2" placeholder="可留空；棋类可补充走法或坐标提示"></textarea>
+      </label>
+      <div class="setting" id="targetBox"><label for="target">操作范围</label>
         <select id="target"><option value="lab">练习画布</option><option value="desktop">主屏幕</option></select></div>
       <div class="setting" id="regionBox" hidden><span id="regionLabel">整个主屏</span>
         <div class="row"><button id="fullScreen" hidden>清除</button><button id="crop" class="outline">框选工作区</button></div>
       </div>
-      <div class="setting"><label for="mode">输入方式</label>
+      <div class="setting" id="modeBox"><label for="mode">输入方式</label>
         <select id="mode">
           <option value="local">本地指令</option>
           <option value="deepseek" disabled hidden>DeepSeek 视觉</option>
@@ -186,6 +195,8 @@
         <label class="setting" id="ocrBox" for="localOcr" hidden>本地文字定位<input type="checkbox" id="localOcr"></label>
         <label class="setting" for="guide">只标注，不操作<input type="checkbox" id="guide"></label>
         <label class="setting" id="fastBox" hidden for="fastClicks">允许普通单击免确认<input type="checkbox" id="fastClicks"></label>
+        <label class="setting" id="autoBox" hidden for="autoApprove">全自动模式（跳过全部确认）<input type="checkbox" id="autoApprove" autocomplete="off"></label>
+        <label class="setting" id="realtimeBox" hidden for="realtime">实时屏幕流（豆包 Seed-Realtime）<input type="checkbox" id="realtime" autocomplete="off"></label>
         <label class="setting" id="verifyGoalBox" hidden for="verifyGoal">用决策模型核对任务结果<input type="checkbox" id="verifyGoal"></label>
         <label id="preferences" for="instructions">自定义模型指令
           <textarea placeholder="例如：每次只执行一步，用中文回答" id="instructions" maxlength="1200" rows="2"></textarea></label>

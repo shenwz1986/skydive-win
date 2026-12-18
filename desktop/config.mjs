@@ -10,8 +10,15 @@ function endpoint(base, suffix) {
   if (!['http:', 'https:'].includes(url.protocol) || url.username || url.password || url.search || url.hash) {
     throw Error('模型地址必须为 HTTP(S) 基础地址')
   }
-  url.pathname =
-    url.pathname.replace(/\/+$/, '').replace(new RegExp(`/v1(?:/${suffix})?$`), '') + '/v1/' + suffix
+  let path = url.pathname.replace(/\/+$/, '')
+  // A pasted full endpoint (e.g. .../v1/responses or .../v3/chat/completions)
+  // is reduced to its base before the requested suffix is appended.
+  const tail = '/' + suffix
+  if (suffix && path.endsWith(tail)) path = path.slice(0, -tail.length)
+  // OpenAI-compatible bases normally end in /v1, but providers such as
+  // Volcengine Ark expose /api/v3. Keep an explicit version segment and
+  // append the route directly; otherwise default to /v1.
+  url.pathname = /\/v\d+$/.test(path) ? path + '/' + suffix : path + '/v1/' + suffix
   return url
 }
 
@@ -80,6 +87,8 @@ export function loadConfig(file, env = process.env) {
     jevModel: opts.JEV_MODEL?.trim() || 'jev-latest',
     typesafeKey: opts.TYPESAFE_API_KEY?.trim() || opts.JEV_API_KEY?.trim() || '',
     voicePath: opts.SKYDIVE_ASR_DIR,
+    realtimeKey: (opts.SKYDIVE_REALTIME_API_KEY || opts.SPEECH_API_KEY || '').trim(),
+    realtimeModel: opts.SKYDIVE_REALTIME_MODEL?.trim() || '1.3.0.0',
   }
 }
 

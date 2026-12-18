@@ -44,6 +44,8 @@ function fixture() {
     ['v', 55],
     ['z', 52],
   ])
+  for (const [i, ch] of [...'abcdefghijklmnopqrstuvwxyz0123456789'].entries())
+    if (!codes.has(ch)) codes.set(ch, 200 + i)
   const env = {
     events: [],
     active: 42,
@@ -164,7 +166,7 @@ test('X11 shortcuts enforce the allowlist and block input when physical modifier
     ['key', 37, false],
   ])
   assert.throws(() => driver.key('primary+v'), /不支持/)
-  assert.throws(() => driver.key('a'), /不支持/)
+  assert.throws(() => driver.key('alt+tab'), /不支持/)
   env.pressed.add(37) // Control_L held physically
   assert.throws(() => driver.key('enter'), /X11/)
   assert.throws(() => driver.move({ x: 10, y: 10 }), /X11/)

@@ -48,6 +48,8 @@ const sources = {
     'preload.cjs',
     'planning-watch.mjs',
     'probe.mjs',
+    'realtime-video.mjs',
+    'realtime-continue.pcm',
     'native-route.mjs',
     'jev-decision.mjs',
     'landmarks.mjs',
@@ -131,7 +133,7 @@ export function stageApp(target, app) {
   }
   for (const [dir, files] of Object.entries(sources))
     for (const file of files) add(join(root, dir, file), join(dir, file))
-  for (const pkg of ['koffi', 'sherpa-onnx-node', koffi, sherpa]) {
+  for (const pkg of ['koffi', 'sherpa-onnx-node', 'ws', koffi, sherpa]) {
     const from = join([koffi, sherpa].includes(pkg) ? native : modules, pkg)
     const dest = join('node_modules', pkg)
     const meta = read(join(from, 'package.json'))
@@ -156,6 +158,9 @@ export function stageApp(target, app) {
       const binding = join(bindings[0], 'koffi.node')
       add(join(from, binding), join(dest, binding))
       add(join(modules, 'koffi/LICENSE.txt'), join(dest, 'LICENSE.txt'))
+    }
+    if (pkg === 'ws') {
+      for (const file of readdirSync(join(from, 'lib'))) add(join(from, 'lib', file), join(dest, 'lib', file))
     }
     if (pkg === sherpa) {
       add(join(from, 'sherpa-onnx.node'), join(dest, 'sherpa-onnx.node'))

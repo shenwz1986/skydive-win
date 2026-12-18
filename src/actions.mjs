@@ -31,6 +31,8 @@ export const keys = new Set([
   'primary+tab',
   'primary+shift+tab',
 ])
+// Plain letters and digits for game/automation input (for example w/a/s/d).
+for (const c of 'abcdefghijklmnopqrstuvwxyz0123456789') keys.add(c)
 
 // Only local code can bind an OCR observation to a click. Symbol keys survive
 // validation here but never enter JSON model prompts or saved task history.
@@ -181,6 +183,7 @@ export function describe(a) {
 
 export function needsReview(a, config) {
   if (!config.desktop || visibleOnly.has(a.name)) return false
+  if (config.autoApprove) return false
   if (a.review) return true
   // Even after opting in to fast navigation, keystrokes and text are always reviewed.
   return (

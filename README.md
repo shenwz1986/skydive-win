@@ -1,3 +1,17 @@
+# skydive-win
+
+**skydive-win** is a Windows-focused fork of [Open Skydive](https://github.com/Valen-Team/open-skydive) (Apache-2.0). It keeps the original speech/text desktop agent, practice canvas and MCP features and adds full-auto mode, Doubao Seed-Realtime screen streaming, two-mode settings and game/chess automation.
+
+- **Chinese guide / 中文说明:** [docs/skydive-win.zh-CN.md](docs/skydive-win.zh-CN.md)
+- **English guide:** [docs/skydive-win.md](docs/skydive-win.md)
+- **Realtime setup:** set `SKYDIVE_REALTIME_API_KEY` in `.env` (never commit it), then choose **Realtime mode** in Control settings.
+- **Measured:** ~2-4 s per realtime decision, ~4-6 s per full move, 6 legal Xiangqi moves in ~60 s on Windows; see the guide for limits and safety notes.
+- **Contributing:** everyone is welcome via **fork + pull request**; see [CONTRIBUTING.md](CONTRIBUTING.md) / [中文贡献指南](CONTRIBUTING.zh-CN.md). Use Issues or Discussions for bugs and ideas.
+
+> The in-app name remains **Open Skydive** for upstream packaging compatibility. The upstream README follows below; upstream download and release links refer to the original project.
+
+---
+
 <p align="center">
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="docs/media/wordmark-dark.svg">
@@ -12,22 +26,28 @@
   <a href="LICENSE"><img src="https://img.shields.io/badge/License-Apache_2.0-555555?style=flat&amp;labelColor=1E232C" alt="Apache 2.0"></a>
 </p>
 
-<a id="product-demo"></a>
-<p align="center">
-  <a href="docs/media/open-skydive-demo-en.mp4?raw=true"><img src="docs/media/open-skydive-demo-en.gif" width="840" alt="Open Skydive demo preview: dual-brain click in Chrome Settings before speech ends, Rave mode in RIPPLE16, and mouse takeover pausing an action"></a>
-  <br><a href="docs/media/open-skydive-demo-en.mp4?raw=true"><b>▶ Watch the 80-second demo with sound</b></a>
-  <br><sub>Edited recordings with English captions, covering Chrome Settings, RIPPLE16, Excalidraw, Seats, LibreOffice Impress, JupyterLab and mouse takeover. Voice clips use synthetic commands and automated approvals. The poster edit uses scripted local commands.</sub>
-</p>
-
 <p align="center"><b>Control your desktop as you speak.</b><br>Speak in English or Mandarin, or type a request. Speech recognition runs locally and you review each click.</p>
 
-<p align="center"><b>English</b> · <a href="README.zh-CN.md">简体中文</a>　<a href="#download">Download</a> · <a href="#first-run">Try it</a> · <a href="#workflows">Demos</a> · <a href="#build">Run from source</a> · <a href="docs/getting-started.md">Setup guide</a> · <a href="#mcp">MCP</a></p>
+<p align="center"><b>English</b> · <a href="README.zh-CN.md">简体中文</a>　<a href="#news">News</a> · <a href="#download">Download</a> · <a href="#first-run">Try it</a> · <a href="#build">Run from source</a> · <a href="docs/getting-started.md">Setup guide</a> · <a href="#mcp">MCP</a></p>
+
+<a id="product-demo"></a>
+<p align="center">
+  <img src="docs/media/open-skydive-demo-en.gif" width="840" alt="Navigate Chrome settings, turn on Rave mode, change two seats to three and move the mouse to take over">
+  <br><a href="docs/media/open-skydive-demo-en.gif?raw=true">Open the 32-second GIF</a> · <a href="https://github.com/Valen-Team/open-skydive/releases/download/v0.5.0/open-skydive-demo-en.mp4"><b>Download the 80-second demo with sound</b></a> (MP4, 12 MB)
+  <br><sub>Edited desktop footage with synthetic speech, automated approvals and a scripted poster edit.</sub>
+</p>
+
+## News
+
+- **[v0.5.0](https://github.com/Valen-Team/open-skydive/releases/tag/v0.5.0)** · 2026-12-17 — You can pause or correct a target mid-command in Mandarin. Windows now handles high-DPI screenshots and input focus more reliably.
+- **[v0.4.1 Preview](https://github.com/Valen-Team/open-skydive/releases/tag/v0.4.1)** · 2026-12-16 — Choose Single or Dual at startup, or open the offline practice canvas without an API key.
+- **[v0.4.0](https://github.com/Valen-Team/open-skydive/releases/tag/v0.4.0)** · 2026-12-15 — Added Moon Beat, guided speech pack installation and a model connection test.
 
 <a id="download"></a>
 
 ## Download
 
-**Open Skydive 0.5.0** includes the desktop runtime. After installing, launch **Open Skydive → Open practice canvas** to try a task offline, with no API key or permissions prompt.
+Install **Open Skydive 0.5.0** and choose **Open practice canvas**. Offline text exercises need no API key or desktop permissions.
 
 | Platform | Installer | First launch |
 | --- | --- | --- |
@@ -52,50 +72,25 @@ Open **♫ Moon Beat** from the installed practice canvas or [try the online can
    Check for the yellow background, **08.24** and the sticker on the record. **Export** saves an editable poster.
 2. **Seats.** Open **Seats** and enter `Two seats near the front`. Then enter `Three seats in row C` and check that the selection moves from **A4–A5** to **C4–C6**.
 
-[![First launch, a poster edit and a change to three seats](docs/media/first-run-en.jpg)](docs/media/first-run-en.mp4?raw=true)
-
-[Watch the first-run demo](docs/media/first-run-en.mp4?raw=true) · Scripted typed commands in the packaged app.
-
 <a id="local"></a>
 
-### After installation, control your browser without a key
+### Control your browser without an API key
 
 1. Download the [field guide](docs/field-guide.html?raw=true) and open it in a browser. On the desktop canvas choose **Control desktop → Select area** and drag around the page.
 2. Choose **Local commands**, turn off **Guide only** and click **Enable desktop**.
 3. Click the page to focus it. Enter `find then type "Sunset Ridge"` in the floating bar, press Enter and approve each step. Look for the departure time **17:40**.
 
-<a id="workflows"></a>
-<p align="center">
-  <a href="docs/moon-beat/moon-beat.mp4?raw=true"><img src="docs/moon-beat/preview.gif" width="672" alt="Add drums and bass, edit a concert poster in Excalidraw and find three seats together"></a>
-  <br><strong>MOON BEAT · Build a beat, edit the poster and make room for one more friend</strong>
-  <br><a href="docs/moon-beat/moon-beat.mp4?raw=true"><b>▶ Watch with sound · 35 s</b></a> &nbsp;·&nbsp; <a href="docs/moon-beat/README.md">Full-length clips and samples</a>
-  <br><sub>Edited desktop footage · Synthetic Mandarin commands for music and seating · Scripted poster edit</sub>
-</p>
+## Use a vision model
 
-## Desktop tasks by voice
+1. **Choose a mode.** Start with **Single** and enter your DeepSeek API key. By default, **Dual** also shares workspace screenshots and transcripts with Valen to check intent, click targets and results.
+2. **Choose what to share.** Close private windows first. **Allow screenshots and desktop control** shares the entire primary display. To share less, configure your connection under **More settings** first, then select an area.
+3. **Give a command.** Type directly, or download the 134 MB speech pack and click the microphone. Focus the target window. Try `Circle the search box` first.
 
-<table>
-  <tr>
-    <td width="50%" valign="top">
-      <a href="docs/media/impress-voice.mp4?raw=true"><img src="docs/media/impress-voice.gif" width="440" alt="Edit slide titles, reorder photos and present the deck in LibreOffice Impress"></a>
-      <br><a href="docs/media/impress-voice.mp4?raw=true"><strong>▶ Edit slides · 94 s</strong></a>
-      <br><sub>17 commands · 37 actions</sub>
-      <p>In Impress, dictate four titles, reorder the photos, save the deck and present all five slides.</p>
-      <a href="docs/examples/Studio.pptx?raw=true">Original PPTX</a> · <a href="docs/examples/Chasing-light.pptx?raw=true">Edited deck</a>
-    </td>
-    <td width="50%" valign="top">
-      <a href="docs/media/jupyter-voice.mp4?raw=true"><img src="docs/media/jupyter-voice.gif" width="440" alt="Run individual cells in JupyterLab and export two charts comparing Apple and Microsoft stock prices"></a>
-      <br><a href="docs/media/jupyter-voice.mp4?raw=true"><strong>▶ Chart prices · 67 s</strong></a>
-      <br><sub>7 commands · 21 actions</sub>
-      <p>Run cells in JupyterLab and export two charts comparing 22 years of Apple and Microsoft stock prices.</p>
-      <a href="docs/examples/Study.ipynb?raw=true">Notebook</a> · <a href="docs/examples/Report.html?raw=true">HTML report</a>
-    </td>
-  </tr>
-</table>
+**Pause or exit.** Review the target before each click. Keystrokes go to the focused window. Move the pointer to pause. Press **Esc** once to interrupt or twice within a second to exit desktop control.
 
-Both demos run at original speed on Linux X11. Open Skydive transcribes synthetic English speech locally and finds menus with OCR. A script handles approval during recording. In daily use, you review each action.
+<a id="privacy"></a>
 
-[All 24 commands with timestamps](docs/examples/voice-commands.md) · [Reproduce both demos](docs/getting-started.md#demos)
+**Data and costs.** Vision providers receive screenshots, instructions, transcript fragments and recent actions. API usage may incur charges. With early location enabled, opening the mic sends DeepSeek a screenshot of your primary display. [Setup and troubleshooting](docs/getting-started.md) · [Environment variables](.env.example)
 
 <a id="build"></a>
 
@@ -110,20 +105,6 @@ npm ci
 npx install-electron
 npm start
 ```
-
-**To reproduce the Impress and JupyterLab demos**, open the practice canvas and choose **Control desktop → Local commands**. Enable **Find labels with local OCR**. Use the speech pack, English menus and Tesseract with English data. No API key is needed. [Follow the steps](docs/getting-started.md#demos)
-
-**Use a vision model in 0.5.0 or from source**
-
-1. **Choose a mode.** Start with **Single** and enter your DeepSeek API key. By default, **Dual** also shares workspace screenshots and transcripts with Valen to check intent, click targets and results.
-2. **Choose what to share.** Close private windows first. **Allow screenshots and desktop control** shares the entire primary display. To share less, configure your connection under **More settings** first, then select an area.
-3. **Give a command.** Type directly, or download the 134 MB speech pack and click the microphone. Focus the target window. Try `Circle the search box` first.
-
-**Pause or exit.** Review the target before each click. Keystrokes go to the focused window. Move the pointer to pause. Press **Esc** once to interrupt or twice within a second to exit desktop control.
-
-<a id="privacy"></a>
-
-**Data and costs.** Vision providers receive screenshots, instructions, transcript fragments and recent actions. API usage may incur charges. With early location enabled, opening the mic sends DeepSeek a screenshot of your primary display. [Setup and troubleshooting](docs/getting-started.md) · [Environment variables](.env.example)
 
 <a id="mcp"></a>
 
@@ -156,6 +137,8 @@ Thanks to everyone who writes code, improves the docs and tests desktop workflow
     <td align="center"><a href="https://github.com/yuhangzang"><img src="https://github.com/yuhangzang.png?size=128" width="64" height="64" alt="yuhangzang"><br><sub><b>yuhangzang</b></sub></a></td>
     <td align="center"><a href="https://github.com/caseclose"><img src="https://github.com/caseclose.png?size=128" width="64" height="64" alt="caseclose"><br><sub><b>caseclose</b></sub></a></td>
     <td align="center"><a href="https://github.com/qiaowoo"><img src="https://github.com/qiaowoo.png?size=128" width="64" height="64" alt="qiaowoo"><br><sub><b>qiaowoo</b></sub></a></td>
+    <td align="center"><a href="https://github.com/FreeCodeBaby"><img src="https://github.com/FreeCodeBaby.png?size=128" width="64" height="64" alt="FreeCodeBaby"><br><sub><b>FreeCodeBaby</b></sub></a></td>
+    <td align="center"><a href="https://github.com/o0stinger0o"><img src="https://github.com/o0stinger0o.png?size=128" width="64" height="64" alt="o0stinger0o"><br><sub><b>o0stinger0o</b></sub></a></td>
     <td align="center"><a href="https://github.com/cbbtoagi"><img src="https://github.com/cbbtoagi.png?size=128" width="64" height="64" alt="cbbtoagi"><br><sub><b>cbbtoagi</b></sub></a></td>
   </tr>
 </table>

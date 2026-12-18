@@ -27,6 +27,43 @@ const mark = { ...click, name: 'mark' }
 const done = { name: 'done', text: 'Done' }
 const signal = new AbortController().signal
 
+test('autoApprove skips review for every desktop action and forces a single-brain session', () => {
+  const cfg = executionSettings({ ...desktop, brain: 'dual', autoApprove: true }, config)
+  assert.equal(cfg.autoApprove, true)
+  assert.equal(cfg.brain, 'single')
+  assert.equal(cfg.fastClicks, false)
+  assert.equal(cfg.countdown, false)
+  for (const a of [
+    click,
+    { name: 'type', text: 'hi' },
+    { name: 'key', key: 'enter' },
+    { name: 'drag', x: 1, y: 1, x2: 2, y2: 2 },
+    { name: 'doubleClick', x: 1, y: 1 },
+    { name: 'click', x: 1, y: 1, review: 'Check' },
+  ])
+    assert.equal(needsReview(a, cfg), false)
+  assert.equal(executionSettings({ ...desktop, autoApprove: true, guide: true }, config).autoApprove, false)
+  assert.equal(executionSettings({ ...desktop, autoApprove: false }, config).autoApprove, false)
+})
+
+test('realtime mode works without a screenshot model and fixes its own execution settings', () => {
+  const keyOnly = loadConfig(devNull, { SKYDIVE_REALTIME_API_KEY: 'realtime-key' })
+  const cfg = executionSettings({ mode: 'vision', desktop: true, realtime: true }, keyOnly)
+  assert.equal(cfg.realtime, true)
+  assert.equal(cfg.autoApprove, true)
+  assert.equal(cfg.modelSlot, 'realtime')
+  assert.equal(cfg.brain, 'single')
+  assert.equal(cfg.continuous, false)
+  assert.equal(cfg.incremental, false)
+  assert.equal(cfg.prelocate, false)
+  assert.equal(cfg.verifyGoal, false)
+  assert.equal(needsReview(click, cfg), false)
+  assert.throws(
+    () => executionSettings({ mode: 'vision', desktop: true, realtime: true }, loadConfig(devNull, {})),
+    /未配置豆包语音 API Key/,
+  )
+})
+
 test('native vision starts in fast Single and both continuous modes require manual desktop approval', () => {
   for (const brain of [undefined, 'dual']) {
     const cfg = executionSettings({ ...desktop, brain, fastClicks: true, countdown: true }, config)

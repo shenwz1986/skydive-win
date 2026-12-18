@@ -274,8 +274,8 @@ function configure(settings) {
   document.body.classList.toggle('desktop', cfg.desktop)
   const choice = modeChoice(cfg)
   const model = visionProfile(choice)
-  $('model').textContent = model?.model || t('本地模式')
-  $('panelBrain').hidden = !model || model.textOnly
+  $('model').textContent = cfg.realtime ? '豆包 Seed-Realtime' : model?.model || t('本地模式')
+  $('panelBrain').hidden = !!cfg.realtime || !model || model.textOnly
   $('panelBrain').textContent = t(cfg.brain === 'dual' ? '双脑' : '单脑')
   if (native && model && !model.textOnly) localStorage.setItem('brain', cfg.brain || 'single')
   $('model').title = $('model').textContent
@@ -293,10 +293,26 @@ function configure(settings) {
 }
 
 function notice() {
+  const realtimeProfile = $('profile').value === 'realtime'
+  if (realtimeProfile) {
+    $('target').value = 'desktop'
+    $('mode').value = 'vision'
+    $('guide').checked = false
+    $('autoApprove').checked = true
+    $('realtime').checked = true
+    $('continuous').checked = false
+    $('incremental').checked = false
+  }
   const desktop = $('target').value === 'desktop'
   const mode = $('mode').value
   const model = visionProfile(mode)
   const area = desktop ? (region ? (en ? 'the selection' : '所选区域') : t('整个主屏')) : t('练习画布')
+  $('targetBox').hidden = realtimeProfile
+  $('modeBox').hidden = realtimeProfile
+  $('realtimeNote').hidden = !realtimeProfile
+  $('realtimeExtraBox').hidden = !realtimeProfile
+  $('modelHelp').hidden = realtimeProfile || !native
+  $('advanced').hidden = realtimeProfile
   $('quickBox').hidden = !desktop
   $('voiceBox').hidden = !native
   $('voiceNote').hidden = $('voiceBox').hidden || (caps.voice && voiceState !== 'ready')
@@ -308,11 +324,32 @@ function notice() {
   $('verifyGoalBox').hidden = !native || !model?.textOnly || !caps.goalVerifier || $('guide').checked
   incrementalOptions(model, desktop)
   $('advancedMode').textContent = $('continuous').checked ? t('语音分步执行') : ''
+  if (realtimeProfile) $('brainBox').hidden = true
+  $('realtimeBox').hidden = true
+  $('realtime').checked = realtimeProfile
+  const realtime = realtimeProfile
+  $('autoBox').hidden = !desktop || $('guide').checked
+  if ($('autoBox').hidden) $('autoApprove').checked = false
+  const auto = !$('autoBox').hidden && $('autoApprove').checked
+  $('brain').disabled = auto
+  if (auto) $('brain').value = 'single'
   const dual = !$('brainBox').hidden && $('brain').value === 'dual'
-  $('fastClicks').disabled = dual || $('continuous').checked
+  $('fastClicks').disabled = dual || $('continuous').checked || auto
   if ($('fastClicks').disabled) $('fastClicks').checked = false
   $('fastBox').hidden = !desktop || $('guide').checked || $('fastClicks').disabled
   const parts = []
+  if (desktop && !$('guide').checked && auto)
+    parts.push(
+      en
+        ? 'Auto mode skips every approval: clicks, typing, keys and drags run immediately. Move the mouse or press Esc twice to stop.'
+        : '全自动模式跳过全部确认：点击、输入、按键和拖拽会直接执行。移动鼠标或连按两次 Esc 可停止。',
+    )
+  if (desktop && !$('guide').checked && realtime)
+    parts.push(
+      en
+        ? 'Realtime screen stream sends one JPEG frame every 0.5 s to Doubao; the model returns a JSON action and full auto mode is forced on. Requires SKYDIVE_REALTIME_API_KEY.'
+        : '实时屏幕流每 0.5 秒把一张 JPEG 画面发给豆包；模型返回一行 JSON 动作，由本机执行；会自动开启全自动模式（跳过全部确认）。需要配置 SKYDIVE_REALTIME_API_KEY。',
+    )
   if (dual && !$('guide').checked) parts.push(dualDisclosure(mode !== 'valen' && caps.fastDecider))
   if (desktop && $('continuous').checked && !$('guide').checked) parts.push(t('边说边执行，点击需确认。'))
   if (desktop && $('guide').checked) parts.push(t('只在屏幕上标注，不点击或输入。1 秒内双按 Esc 退出。'))
@@ -424,9 +461,31 @@ function notice() {
         ? 'Pointer targets stay in the selection. Keyboard input still goes to the focused window.'
         : '仅在选区内定位指针。键盘输入仍由焦点窗口接收。',
     )
+  if (realtimeProfile) {
+    parts.length = 0
+    parts.push(
+      en
+        ? 'Realtime mode: desktop control + Doubao Seed-Realtime screen stream (2 FPS) + full auto (no approval) + single brain. Choose an area, then enter a task.'
+        : '实时模式：桌面控制 + 豆包 Seed-Realtime 屏幕流（2 FPS）+ 全自动（跳过确认）+ 单脑。选择操作区域后输入任务即可。',
+    )
+    if (region)
+      parts.push(
+        en
+          ? 'Pointer targets stay in the selection. Keyboard input still goes to the focused window.'
+          : '仅在选区内定位指针。键盘输入仍由焦点窗口接收。',
+      )
+    parts.push(
+      en
+        ? 'Move the mouse to take over; press Esc twice to exit.'
+        : '移动鼠标可接管；连按两次 Esc 退出。',
+    )
+  }
   $('notice').textContent = parts.join(' ')
-  $('apply').textContent =
-    model && !model.textOnly
+  $('apply').textContent = realtimeProfile
+    ? en
+      ? 'Start realtime mode'
+      : '启用实时模式'
+    : model && !model.textOnly
       ? desktop
         ? en
           ? 'Allow screenshots & control'
@@ -447,6 +506,7 @@ function showSettings(desktop = cfg.desktop) {
   $('launch').inert = true
   $('advanced').open = $('launch').hidden && !cfg.desktop
   $('settings').hidden = false
+  $('profile').value = cfg.realtime ? 'realtime' : 'custom'
   $('target').value = desktop ? 'desktop' : 'lab'
   region = cfg.region ?? null
   $('mode').value = modeChoice(cfg)
@@ -455,12 +515,15 @@ function showSettings(desktop = cfg.desktop) {
   $('brain').value = vision ? cfg.brain || 'single' : preferredBrain()
   $('speed').value = cfg.speed
   $('instructions').value = cfg.instructions ?? ''
+  $('realtimeInstructions').value = cfg.instructions ?? ''
   $('guide').checked = cfg.guide
   $('localOcr').checked = !!cfg.localOcr
   $('quick').checked = cfg.quick !== false
   $('modelHelp').hidden = !native || cfg.desktop
   $('settings').scrollTop = 0
   $('fastClicks').checked = cfg.fastClicks
+  $('realtime').checked = cfg.realtime === true
+  $('autoApprove').checked = cfg.autoApprove === true
   $('verifyGoal').checked = cfg.verifyGoal === true
   $('incremental').checked = cfg.incremental === true && (vision || desktop === cfg.desktop)
   $('continuous').checked = cfg.continuous === true && vision
@@ -1054,25 +1117,32 @@ $('apply').onclick = async () => {
     const choice = $('mode').value
     const verifyGoal = !$('verifyGoalBox').hidden && $('verifyGoal').checked
     const continuous = !verifyGoal && canRunSteps() && $('continuous').checked
+    const realtime = $('profile').value === 'realtime'
+    const autoApprove = realtime || (!$('autoBox').hidden && $('autoApprove').checked)
+    const desktop = realtime || $('target').value === 'desktop'
     await call('configure', {
       region,
-      localOcr: !$('ocrBox').hidden && $('localOcr').checked,
+      localOcr: !realtime && !$('ocrBox').hidden && $('localOcr').checked,
       quick: $('quick').checked,
-      desktop: $('target').value === 'desktop',
-      mode: visionProfile(choice) ? 'vision' : choice,
-      modelSlot: ['alternate', 'deepseek', 'valen', 'anthropic', 'chat'].includes(choice)
+      desktop,
+      mode: realtime ? 'vision' : visionProfile(choice) ? 'vision' : choice,
+      modelSlot: realtime
+        ? 'realtime'
+        : ['alternate', 'deepseek', 'valen', 'anthropic', 'chat'].includes(choice)
         ? choice
         : 'primary',
-      brain: $('brainBox').hidden ? 'single' : $('brain').value,
+      brain: autoApprove ? 'single' : $('brainBox').hidden ? 'single' : $('brain').value,
       speed: $('speed').value,
-      instructions: $('instructions').value,
-      guide: $('guide').checked,
-      fastClicks: !$('fastBox').hidden && $('fastClicks').checked,
-      continuous,
-      prelocate: continuous && canPrelocate() && $('prelocate').checked,
-      ...(continuous && { countdown: false }),
+      instructions: realtime ? $('realtimeInstructions').value : $('instructions').value,
+      guide: realtime ? false : $('guide').checked,
+      fastClicks: !autoApprove && !$('fastBox').hidden && $('fastClicks').checked,
+      autoApprove,
+      realtime,
+      continuous: realtime ? false : continuous,
+      prelocate: !realtime && continuous && canPrelocate() && $('prelocate').checked,
+      ...((continuous || autoApprove) && { countdown: false }),
       verifyGoal,
-      incremental: !verifyGoal && !$('incrementalBox').hidden && $('incremental').checked,
+      incremental: !realtime && !verifyGoal && !$('incrementalBox').hidden && $('incremental').checked,
     })
     if (!$('launch').hidden && !cfg.desktop) launch.show(false)
   } catch (e) {
@@ -1109,8 +1179,9 @@ function changeScope() {
   notice()
 }
 $('mode').onchange = changeRoute
+$('profile').onchange = notice
 for (const id of ['target', 'localOcr']) $(id).onchange = changeScope
-for (const id of ['brain', 'fastClicks', 'verifyGoal', 'quick']) $(id).onchange = notice
+for (const id of ['brain', 'fastClicks', 'autoApprove', 'realtime', 'verifyGoal', 'quick']) $(id).onchange = notice
 $('instructions').oninput = notice
 $('guide').onchange = () => {
   $('continuous').checked = false
