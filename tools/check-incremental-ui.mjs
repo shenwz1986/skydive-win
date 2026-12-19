@@ -692,7 +692,7 @@ export async function checkIncrementalUI(browser, origin, lang) {
   await $('launchAx').check()
   assert(await $('launchPrelocate').isHidden())
   assert.match(await $('launchDisclosure').innerText(), /DeepSeek/)
-  assert.match(await $('launchDisclosure').innerText(), lang === 'en' ? /control names/ : /名称、父级上下文/)
+  assert.match(await $('launchDisclosure').innerText(), lang === 'en' ? /control names/ : /名称、角色、状态与几何位置/)
   assert.match(await $('launchDisclosure').innerText(), lang === 'en' ? /Accessibility permission/ : /辅助功能权限/)
   await $('launchStart').click()
   await page.waitForSelector('body.desktop.ax-stable')

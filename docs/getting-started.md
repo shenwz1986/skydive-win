@@ -50,7 +50,7 @@ With a vision model configured, the app opens at the floating bar. Unlock your s
 
 Keys last until you quit by default. If system encryption is available, you can choose to remember the key. Applying a new connection replaces any saved one. [Launch-time configuration](../.env.example)
 
-**Privacy** — Vision tasks share screenshots, commands, partial transcripts and recent actions with your provider. Enabling early location sends DeepSeek a screenshot when the mic opens. On macOS in Single vision mode, opting into **Share visible control metadata (Accessibility)** for the current session also sends visible control names, parent context, roles, states and normalized geometry within the active workspace to the selected model endpoint; input values and password fields stay local, and each control click requires confirmation. Turning the toggle off, changing scope/model/connection, or setting `SKYDIVE_AX_TREE=0` stops accessibility collection. API fees may apply.
+**Privacy** — Vision tasks share screenshots, commands, partial transcripts and recent actions with your provider. Enabling early location sends DeepSeek a screenshot when the mic opens. On macOS (Accessibility) and Windows (UI Automation) in Single vision mode, opting into **Share visible control metadata (UIA / Accessibility)** for the current session also sends visible control names, roles, states and normalized geometry within the active workspace to the selected model endpoint; input values and password fields stay local, and each control click requires confirmation. Turning the toggle off, changing scope/model/connection, or setting `SKYDIVE_AX_TREE=0` stops AX/UIA collection. API fees may apply.
 
 ### Choose Single or Dual
 
