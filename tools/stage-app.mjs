@@ -83,6 +83,7 @@ const sources = {
     'openai-models.mjs',
     'planning-turn.mjs',
     'session.mjs',
+    'stall-guard.mjs',
     'viewport.mjs',
   ],
   ui: [

@@ -41,6 +41,9 @@ for (const c of 'abcdefghijklmnopqrstuvwxyz0123456789') keys.add(c)
 export const ocrTarget = Symbol('OCR target')
 export const observedLabel = Symbol('observed label')
 export const axTarget = Symbol('AX target')
+// Marks the first click of a realtime click2 batch so the host can verify that
+// the selection click changed the screen before sending the second click.
+export const realtimeClick2First = Symbol('realtime click2 first')
 // Only the local decision provider binding can grant this to a proposal.
 export const lowRiskClick = Symbol('Low-risk click')
 
@@ -387,6 +390,11 @@ export function action(input) {
   if (input[ocrTarget]) a[ocrTarget] = input[ocrTarget]
   if (input[observedLabel]) a[observedLabel] = input[observedLabel]
   if (input[axTarget]) attachAxRef(a, input[axTarget])
+  if (input[realtimeClick2First])
+    Object.defineProperty(a, realtimeClick2First, {
+      value: input[realtimeClick2First],
+      enumerable: false,
+    })
   return a
 }
 

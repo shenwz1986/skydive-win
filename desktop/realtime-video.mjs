@@ -7,7 +7,7 @@ import { createHash } from 'node:crypto'
 import { readFileSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
 import WebSocket from 'ws'
-import { action } from '../src/actions.mjs'
+import { action, realtimeClick2First } from '../src/actions.mjs'
 
 export const REALTIME_URL = 'wss://openspeech.bytedance.com/api/v3/realtime'
 export const REALTIME_MODEL = '1.3.0.0'
@@ -80,11 +80,13 @@ export function parseRealtimeActions(text) {
       ? { x: obj.to[0], y: obj.to[1] }
       : obj.to ?? { x: obj.x2, y: obj.y2 }
     if (from?.x != null && from?.y != null && to?.x != null && to?.y != null) {
-      return [
-        action({ name: 'click', x: numeric(from.x), y: numeric(from.y) }),
-        action({ name: 'click', x: numeric(to.x), y: numeric(to.y) }),
-        action({ name: 'wait', ms: numeric(obj.wait ?? obj.ms ?? 1200) }),
-      ]
+      const waitMs = numeric(obj.wait ?? obj.ms ?? 1200)
+      const first = action({ name: 'click', x: numeric(from.x), y: numeric(from.y) })
+      Object.defineProperty(first, realtimeClick2First, {
+        value: { waitMs, from: { x: first.x, y: first.y }, to: { x: numeric(to.x), y: numeric(to.y) } },
+        enumerable: false,
+      })
+      return [first, action({ name: 'click', x: numeric(to.x), y: numeric(to.y) }), action({ name: 'wait', ms: waitMs })]
     }
   }
   return [parseRealtimeAction(text)]
@@ -110,6 +112,7 @@ export class RealtimeScreenPlanner {
     model = REALTIME_MODEL,
     voice = 'zh_female_vv_jupiter_bigtts',
     captureFrame,
+    frameEvidence = null,
     promptPcm = DEFAULT_PROMPT,
     onText = () => {},
     onError = () => {},
@@ -122,6 +125,7 @@ export class RealtimeScreenPlanner {
     this.model = model
     this.voice = voice
     this.captureFrame = captureFrame
+    this.frameEvidence = frameEvidence
     this.promptPcm = promptPcm
     this.onText = onText
     this.onError = onError
@@ -137,6 +141,7 @@ export class RealtimeScreenPlanner {
     this.frameTask = null
     this.captureAbort = null
     this.lastFrameHash = null
+    this.lastFrameEvidence = null
     this.readyTimer = null
     this.failConnection = null
     this.sendingPrompt = false
@@ -321,6 +326,13 @@ export class RealtimeScreenPlanner {
         typeof frame === 'string' && frame.startsWith('data:') ? frame.slice(frame.indexOf(',') + 1) : frame
       if (!this.closed && typeof image === 'string' && image.length) {
         this.lastFrameHash = createHash('sha256').update(image).digest('hex')
+        if (typeof this.frameEvidence === 'function') {
+          try {
+            this.lastFrameEvidence = this.frameEvidence('data:image/jpeg;base64,' + image) ?? null
+          } catch {
+            this.lastFrameEvidence = null
+          }
+        }
         this.#send({ type: 'input_image_buffer.append', image, frame_id: 'frame_' + (++this.frameNo) })
         if (this.frameNo <= 3 || this.frameNo % 20 === 0)
           this.onLog?.('frame', `#${this.frameNo} ${Math.round((image.length * 3) / 4 / 1024)}KB buffered=${this.ws?.bufferedAmount ?? 0}`)

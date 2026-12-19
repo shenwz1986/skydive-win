@@ -47,6 +47,18 @@ Windows previously had no control-ID layer (only macOS AX); this version adds **
 - **UIA-bound `点击这里`**: on Windows, when UIA is available the pointer must be on a named, visible, enabled activation control (button/link/menu item…); the host records its RuntimeId, rect and target window, re-queries immediately before clicking, and refuses the click if the pointer left, the control changed/moved, or the window changed. The click lands on the control center. No matching control → refuse (`SKYDIVE_UIA_POINTER_STRICT=0` restores the old raw-pointer fallback); helper timeout/unavailable → old behavior. After one successful pointer click the task ends with “clicked” instead of repeating. `SKYDIVE_UIA_DEBUG=1` logs binding/snapshot diagnostics.
 - **Limits**: custom-drawn UIs, games and chess boards have no UIA controls, so UIA never "finds squares" or snaps them; they still need screenshots/calibration or a local engine. A cold UIA snapshot is roughly 0.4–1 s (PowerShell startup + UIA enumeration); warm queries are usually tens to a few hundred ms. Low-integrity processes cannot read the UIA tree of higher-integrity windows (they see an empty tree); use the normally launched installed app, not a `--no-sandbox` source instance, for UIA tests. Realtime mode keeps its lightweight flow (no control IDs) but uses coordinate snapping.
 
+## Realtime no-progress guard and click2 first-click check
+
+Realtime mode has no per-action approval. Two generic guards (pure action + visual-change checks, no game-specific rules) keep a model from clicking the same ineffective spot forever:
+
+- **No-progress guard**: each turn compares the previous and current realtime frames with `visualEvidence` / `compareEvidence` and uses only `relevant` (target area / broad body / list change), so JPEG noise and a mere cursor move do not count as progress. When the new action is **exactly the same** as the previous one and the screen has no relevant change:
+  - First repeat: the realtime connection is closed and reconnected with corrective feedback in the new session instructions (the rejected action and reason, “the screen did not change; do not repeat; choose a different target/coordinates/action or wait”). The model gets one corrective turn.
+  - Second repeat with no change: the task stops with “检测到重复的无效动作…请重新下达任务或换一种说法”.
+  - A different action is allowed even when the screen is unchanged; `wait` / `done` never count as repeats; a visible change during `wait` clears the repeat history; missing frame evidence never causes a false stop.
+- **click2 first-click check**: before and after the first click of a realtime `click2`, the host compares visual evidence. If the first click produced no `relevant` change (empty square, no selection/hover/focus change, etc.), the **second click is cancelled** and the task stops with “click2 的第一步点击后画面没有变化，已取消第二步点击；请重新下达任务”. A selection highlight, focus change or window activation counts as a change and lets the second click proceed; cursor-only movement and JPEG noise do not. This applies to every realtime `click2`, with no chess special-casing.
+- **Limits**: the guard applies to realtime mode only (custom full-auto keeps its existing relaxed `autoApprove` behaviour). `wait` itself never stops (waiting for an opponent is legitimate). A `click2` whose first click genuinely has no visible effect (e.g. clicking an already-selected piece) may be cancelled — use single `click` steps instead. A first click that only activates the window/focus may count as a change, so the guard targets truly empty/invalid first clicks rather than every failed strategy.
+- **Measured** (installed app, real realtime key, external WPF test window): a valid `click2` performed both clicks; a blank first click cancelled the second click and ended with the error above; repeated blank clicks triggered `guard.feedback` (automatic reconnect with corrective feedback), after which the model changed target and completed. `guard.eval` / `guard.feedback` / `guard.stop` / `click2.nochange` are written to `realtime.log`; `SKYDIVE_UIA_DEBUG=1` logs the per-turn evidence decision.
+
 ## Measured performance (Windows 10, 1920×1080, 125% scaling)
 
 | Metric | Result |
@@ -64,7 +76,7 @@ Windows previously had no control-ID layer (only macOS AX); this version adds **
 npm test
 ```
 
-773 tests: 770 pass, 3 skip, 0 fail on the development machine. The suite includes upstream v0.6.1 tests, realtime action parsing (`click2`), realtime/auto configuration tests, pointer-shortcut tests, and new UIA snapping/protocol/timeout tests.
+783 tests: 780 pass, 3 skip, 0 fail on the development machine. The suite includes upstream v0.6.1 tests, realtime action parsing (`click2`), realtime/auto configuration tests, pointer-shortcut tests, and new UIA snapping/protocol/timeout tests and realtime no-progress/click2 guard tests.
 
 ## Limitations and safety
 

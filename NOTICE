@@ -19,6 +19,7 @@ Modifications in skydive-win are released under the same Apache License 2.0:
   pause/resume, browser navigation, Welcome flow, installers, updater, MCP updates).
 - Pointer shortcuts inspired by OpenSkydive-Windows (click here / click it).
 - Windows UI Automation layer (control IDs, click snapping, UIA-bound click-here).
+- Generic realtime no-progress guard and click2 first-click visual check.
 - Additional tests and documentation under docs/.
 
 No API keys or credentials are included in this repository. Configure your own

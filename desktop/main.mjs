@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto'
 import { appendFileSync, writeFileSync } from 'node:fs'
-import { action, delay, isAxClick, isClickHereGoal, lowRiskClick, observedLabel, ocrTarget, pointerAction, toPoint } from '../src/actions.mjs'
+import { action, delay, isAxClick, isClickHereGoal, lowRiskClick, observedLabel, ocrTarget, pointerAction, realtimeClick2First, toPoint } from '../src/actions.mjs'
 import { checkReplan, checkRisk, confirmListSelection, stepEvidence, decideSpeech, decisionReviewer, expectedEffect, riskReview, routeSpeech } from './dual-brain.mjs'
 import { buildDeciders, configureExecution, developmentDecisions } from './decision-provider.mjs'
 import { DuplexPreview } from './duplex-preview.mjs'
@@ -42,6 +42,7 @@ import { startBridge } from './bridge.mjs'
 import { createUpdater } from './updater.mjs'
 import { claimSingleInstance, revealWindow } from './single-instance.mjs'
 import { RealtimeScreenPlanner } from './realtime-video.mjs'
+import { createRealtimeGuard, observeRealtimeTurn, realtimeGuardFeedback, realtimeGuardStopError, realtimeInputActions } from '../src/stall-guard.mjs'
 import { sameWindowUrl, shortcutCandidates, shouldMinimizeOnClose } from './window-policy.mjs'
 
 const { app, BrowserWindow, Menu, globalShortcut, ipcMain, screen, shell, systemPreferences } = electron
@@ -531,6 +532,7 @@ async function planNativeDual(task, scene, native, signal, retried = false) {
 }
 
 const realtimeAgents = new Map()
+const realtimeGuards = new Map()
 
 function realtimeLog(kind, detail = '') {
   try {
@@ -580,6 +582,11 @@ async function realtimeCapture(signal) {
 function realtimeInstructions(task) {
   const goal = typeof task.goal === 'string' ? task.goal : JSON.stringify(task.goal)
   const extra = task.config.instructions ? `\n用户补充指令：${task.config.instructions}` : ''
+  const feedback = task.validationFeedback
+    ? `\n上一轮纠正反馈（必须遵守）：${task.validationFeedback.reason}${
+        task.validationFeedback.rejectedAction ? ` 被拒绝的动作：${task.validationFeedback.rejectedAction}。` : ''
+      }\n请根据最新画面换一个不同的动作；不要重复被拒绝的动作。\n`
+    : ''
   const chess = /象棋|国际象棋|五子棋|围棋|军棋|chess|xiangqi/i.test(goal)
   const red = /红方|红棋|\bred\b/i.test(goal)
   const chessHint = chess
@@ -601,7 +608,8 @@ function realtimeInstructions(task) {
     '{"action":"done","text":"完成说明"}\n' +
     '坐标使用可见区域内的 0-1000 归一化坐标（左上 0,0，右下 1000,1000）。每轮输出一个能推进任务的实际动作；如果轮到对手或画面正在加载，可输出 wait 等待；需要连续多步时下一轮继续。click2 表示依次点击两处（例如先选棋子再点落点），随后等待 wait 毫秒。' +
     chessHint +
-    extra
+    extra +
+    feedback
   )
 }
 
@@ -754,6 +762,7 @@ async function realtimePlan(task, signal) {
       apiKey: key,
       model: config.realtimeModel,
       captureFrame: (captureSignal) => realtimeCapture(captureSignal),
+      frameEvidence: (url) => visualEvidence(electron.nativeImage, url),
       onLog: (kind, detail) => {
         realtimeLog(kind, detail)
         if (kind === 'turn.error') session.update('thinking', '实时模型未返回动作，重试…')
@@ -773,23 +782,68 @@ async function realtimePlan(task, signal) {
     realtimeAgents.set(task.activity, agent)
   }
   // The realtime loop owns the frame stream; reuse its last frame digest as
-  // the observation hash so no second capture competes with it.
+  // the observation hash so no second capture competes with it. The generic
+  // no-progress guard compares the previous action with the current frame:
+  // a repeated action after an unchanged frame gets one reconnected feedback
+  // turn, then stops instead of clicking in circles.
+  const guard = realtimeGuards.get(task.activity) ?? createRealtimeGuard()
+  realtimeGuards.set(task.activity, guard)
   try {
     const actions = await agent.plan({ instructions: realtimeInstructions(task), signal })
-    task.observe?.({ hash: agent.lastFrameHash ?? 'realtime-' + Date.now() })
+    const hash = agent.lastFrameHash ?? null
+    const evidence = agent.lastFrameEvidence ?? null
+    let evidenceChanged
+    let evidenceInfo = null
+    if (evidence && guard.lastEvidence) {
+      try {
+        evidenceInfo = compareEvidence(guard.lastEvidence, evidence, guard.lastAction ?? null, { allowListUpdate: true })
+        evidenceChanged = evidenceInfo.relevant
+      } catch {
+        evidenceChanged = undefined
+      }
+    }
+    const verdict = observeRealtimeTurn(guard, {
+      hash,
+      changed: evidenceChanged,
+      actions,
+      feedbackGiven: !!task.validationFeedback,
+    })
+    guard.lastEvidence = evidence
+    guard.lastAction = realtimeInputActions(actions)[0] ?? guard.lastAction ?? null
+    if (process.env.SKYDIVE_UIA_DEBUG === '1')
+      realtimeLog('guard.eval', JSON.stringify({ hash: hash ? hash.slice(0, 12) : null, signature: verdict.signature.slice(0, 120), changed: verdict.changed, evidence: evidenceInfo ? { changed: evidenceInfo.changed, target: evidenceInfo.target, body: evidenceInfo.body, relevant: evidenceInfo.relevant } : null, decision: verdict.decision, repeats: guard.repeats }))
+    if (verdict.decision === 'feedback') {
+      realtimeLog('guard.feedback', verdict.label)
+      closeRealtimeAgent(task)
+      throw new StalePlan('validation', {
+        data: realtimeGuardFeedback(verdict.label),
+        fallbackError: realtimeGuardStopError(verdict.label),
+      })
+    }
+    if (verdict.decision === 'stop') {
+      realtimeLog('guard.stop', verdict.label)
+      finishRealtimeTask(task)
+      throw realtimeGuardStopError(verdict.label)
+    }
+    task.observe?.({ hash: hash ?? 'realtime-' + Date.now() })
     return actions
   } catch (error) {
-    finishRealtimeTask(task)
+    if (!(error instanceof StalePlan)) finishRealtimeTask(task)
     throw error
   }
 }
 
-function finishRealtimeTask(task) {
+function closeRealtimeAgent(task) {
   const agent = realtimeAgents.get(task?.activity)
   if (!agent) return
   realtimeLog('finish', task?.activity ?? '')
   realtimeAgents.delete(task.activity)
   agent.close()
+}
+
+function finishRealtimeTask(task) {
+  closeRealtimeAgent(task)
+  if (task?.activity) realtimeGuards.delete(task.activity)
 }
 
 const host = {
@@ -1144,6 +1198,15 @@ const host = {
       if (process.platform === 'darwin' && a.messageReview && win.isFocused() && control.target) {
         await control.restore(signal)
       }
+      const firstClick2 = cfg.realtime ? a[realtimeClick2First] : null
+      let click2Before = null
+      if (firstClick2) {
+        try {
+          click2Before = visualEvidence(electron.nativeImage, await image(signal, true))
+        } catch {
+          click2Before = null
+        }
+      }
       await control.perform(a, cfg, signal, assertFocus, beforePress, verifyAx)
       if (a.name === 'mark' && a.x != null) lastMark = { x: a.x, y: a.y }
       if (cfg.mode === 'vision' && !cfg.guide && !session.task?.voice && !session.task?.flow) {
@@ -1155,6 +1218,30 @@ const host = {
               : 0
         // Give desktop UI transitions, search popovers and dropdown results a brief window to paint.
         if (settleMs) await delay(settleMs, signal)
+      }
+      // A click2 means "select then act". If the first click produced no
+      // visible selection/state change, do not send the second click: it could
+      // only hit an unrelated target. Stop so the user can re-issue the task.
+      if (firstClick2 && click2Before) {
+        await delay(100, signal)
+        let click2After = null
+        try {
+          click2After = visualEvidence(electron.nativeImage, await image(signal, true))
+        } catch {
+          click2After = null
+        }
+        let relevant = true
+        if (click2Before && click2After) {
+          try {
+            relevant = compareEvidence(click2Before, click2After, a, { allowListUpdate: true }).relevant
+          } catch {
+            relevant = true
+          }
+        }
+        if (!relevant) {
+          realtimeLog('click2.nochange', JSON.stringify(firstClick2))
+          throw Error('click2 的第一步点击后画面没有变化，已取消第二步点击；请重新下达任务')
+        }
       }
       if (stream.active) stream.invalidate()
       timing(a.name, started)
