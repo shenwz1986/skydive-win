@@ -97,7 +97,7 @@
           </div>
           <p id="brainHint" aria-live="polite"></p>
           <label id="launchPrelocateRow" class="launchCheck"><input type="checkbox" id="launchPrelocate" autocomplete="off">开麦时先发一张主屏截图给 DeepSeek，提前定位控件</label>
-          <label id="launchAxRow" class="launchCheck" hidden><input type="checkbox" id="launchAx" autocomplete="off">同时共享当前窗口可见控件信息（辅助功能）</label>
+<label id="launchAxRow" class="launchCheck" hidden><input type="checkbox" id="launchAx" autocomplete="off">同时共享当前窗口可见控件信息（UIA / 辅助功能）</label>
           <label id="launchAutoOrdinaryRow" class="launchCheck" hidden><input type="checkbox" id="launchAutoOrdinary" autocomplete="off">自动执行常规操作（仅发送与高风险前确认）</label>
         </details>
         <p id="launchDisclosure"></p>
@@ -179,7 +179,7 @@
         <select id="brain"><option value="single">单脑</option><option value="dual">双脑</option></select>
       </div>
       <div id="axBox" hidden>
-        <label class="setting" for="axTree">共享可见控件信息（辅助功能）<input type="checkbox" id="axTree" autocomplete="off" aria-describedby="axNote"></label>
+<label class="setting" for="axTree">共享可见控件信息（Windows UIA / 辅助功能）<input type="checkbox" id="axTree" autocomplete="off" aria-describedby="axNote"></label>
         <p id="axNote"></p>
       </div>
       <details id="modelHelp" hidden>

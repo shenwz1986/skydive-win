@@ -388,7 +388,7 @@ test('an independent reviewer can distinguish the latest correction from the ori
   await review(click, signal)
 })
 
-test('executionSettings enforces macOS single-brain vision opt-in for axTree and disables speculative voice paths', () => {
+test('executionSettings enforces single-brain vision opt-in for UIA/AX and disables speculative voice paths', () => {
   const darwin = { platform: 'darwin', env: {} }
   const visionCfg = loadConfig('/missing', {
     OPENAI_API_KEY: 'key-openai',
@@ -445,11 +445,41 @@ test('executionSettings enforces macOS single-brain vision opt-in for axTree and
   assert.equal(guideAx.axTree, true)
   assert.equal(guideAx.guide, true)
 
-  // Rejected / forced false for env override, non-macOS, canvas, local, dual, valen, and textOnly OCR.
+  // Windows UIA uses the same single-brain vision opt-in; macOS remains AX-only.
+  const win = { platform: 'win32', env: {} }
+  const winAx = executionSettings(
+    { desktop: true, mode: 'vision', modelSlot: 'deepseek', brain: 'single', axTree: true, incremental: true },
+    visionCfg,
+    false,
+    false,
+    win,
+  )
+  assert.equal(winAx.axTree, true)
+  assert.equal(winAx.incremental, false)
+  assert.equal(winAx.uiaSnap, true)
+  const winNoSnap = executionSettings(
+    { desktop: true, mode: 'vision', modelSlot: 'deepseek', brain: 'single', axTree: true, uiaSnap: false },
+    visionCfg,
+    false,
+    false,
+    win,
+  )
+  assert.equal(winNoSnap.axTree, true)
+  assert.equal(winNoSnap.uiaSnap, false)
+  const winSnapOff = executionSettings(
+    { desktop: true, mode: 'vision', modelSlot: 'deepseek', brain: 'single' },
+    visionCfg,
+    false,
+    false,
+    { platform: 'win32', env: { SKYDIVE_UIA_SNAP: '0' } },
+  )
+  assert.equal(winSnapOff.uiaSnap, false)
+
+  // Rejected / forced false for env override, Linux, canvas, local, dual, valen, and textOnly OCR.
   const textCfg = loadConfig('/missing', { BASE_URL: 'https://proxy.invalid', AUTH_TOKEN: 'tok', SKYDIVE_MODEL: 'deepseek-v4.1-flash' })
   for (const [label, opts, cfg, rt] of [
     ['env-disabled', { desktop: true, mode: 'vision', modelSlot: 'primary', axTree: true }, visionCfg, { platform: 'darwin', env: { SKYDIVE_AX_TREE: '0' } }],
-    ['win32', { desktop: true, mode: 'vision', modelSlot: 'primary', axTree: true }, visionCfg, { platform: 'win32', env: {} }],
+    ['win32-env-disabled', { desktop: true, mode: 'vision', modelSlot: 'primary', axTree: true }, visionCfg, { platform: 'win32', env: { SKYDIVE_AX_TREE: '0' } }],
     ['linux', { desktop: true, mode: 'vision', modelSlot: 'primary', axTree: true }, visionCfg, { platform: 'linux', env: {} }],
     ['canvas', { desktop: false, mode: 'vision', modelSlot: 'primary', axTree: true }, visionCfg, darwin],
     ['local', { desktop: true, mode: 'local', axTree: true }, visionCfg, darwin],

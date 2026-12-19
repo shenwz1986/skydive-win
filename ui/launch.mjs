@@ -38,8 +38,8 @@ export function axSlotSupported(slot, model) {
 export function axDisclosure(caps, { modelName, endpoint, area }) {
   const target = [modelName, endpoint].filter(Boolean).join(' · ') || endpoint || 'model'
   const base = en
-    ? `In addition to screenshots, sends visible control names, parent context, roles, states and geometry in ${area} to ${target}. Uses single-brain standard planning (speculative speech, continuous steps and prelocate off); every control click requires confirmation.`
-    : `除截图外，还会向 ${target} 发送${area}内可见控件的名称、父级上下文、角色、状态与几何位置。启用后使用单脑普通规划（关闭边说边规划、逐句执行和提前定位），每次控件点击均需确认。`
+    ? `In addition to screenshots, sends visible control names, roles, states and geometry in ${area} to ${target}. Uses single-brain standard planning (speculative speech, continuous steps and prelocate off); every control click requires confirmation.`
+    : `除截图外，还会向 ${target} 发送${area}内可见控件的名称、角色、状态与几何位置。启用后使用单脑普通规划（关闭边说边规划、逐句执行和提前定位），每次控件点击均需确认。`
   if (caps?.axTree?.trusted === false) {
     return (
       base +

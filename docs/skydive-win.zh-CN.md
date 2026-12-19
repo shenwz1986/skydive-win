@@ -1,6 +1,6 @@
 # skydive-win 使用与开发说明
 
-**skydive-win** 是一个面向 Windows 的 [Open Skydive](https://github.com/Valen-Team/open-skydive) 修改版：当前已融合上游 **v0.6.1**，保留原有的语音/文字控制桌面、练习画布与 MCP 能力，并新增全自动执行、豆包 Seed-Realtime 实时屏幕流、双模式设置、鼠标指向快捷指令以及棋类/游戏自动化支持。
+**skydive-win** 是一个面向 Windows 的 [Open Skydive](https://github.com/Valen-Team/open-skydive) 修改版：当前已融合上游 **v0.6.1**，保留原有的语音/文字控制桌面、练习画布与 MCP 能力，并新增全自动执行、豆包 Seed-Realtime 实时屏幕流、双模式设置、鼠标指向快捷指令、**Windows UIA 控件层/点击吸附**以及棋类/游戏自动化支持。
 
 - 许可证：[Apache-2.0](../LICENSE)（与上游一致）
 - 上游项目：<https://github.com/Valen-Team/open-skydive>
@@ -72,7 +72,20 @@
 - 适用于视觉模式、实时模式与全自动模式；普通视觉模式下仍会弹出点击确认（除非开启全自动/免确认），`点击它` 后鼠标移动到别处也不会改变已记录的目标。
 - 实时模式下可直接说/输入“点击这里”“点击它”，不会触发模型规划，延迟更低。
 
-未直接移植的 OpenSkydive-Windows 特性：C#/WPF 便携壳、Windows 原生 OCR、UI Automation 读取最小化窗口/启动 Windows 应用、Excel/PPT 原生图表编辑。这些需要独立 Windows 原生组件，可在后续版本按需接入。
+未直接移植的 OpenSkydive-Windows 特性：C#/WPF 便携壳、Windows 原生 OCR、UI Automation 读取最小化窗口/启动 Windows 应用、Excel/PPT 原生图表编辑。其中 UIA 已用于本版本的控件层、点击吸附与 `点击这里` 绑定；其余需要独立 Windows 原生组件，可在后续版本按需接入。
+
+### 1.7 Windows UIA 控件层、点击吸附与 `点击这里` 绑定
+
+Windows 以前只有 macOS AX 有“控件 ID”能力；本版本补上 **Windows UI Automation（UIA）** 这一层。使用系统自带的 Windows PowerShell 5.1（`desktop/uia-helper.ps1`，由 `desktop/uia.mjs` 管理为常驻子进程）读取目标窗口的 UIA 控件树，不需要新 Python/Node 依赖。
+
+- **控件 ID（自定义模式 → 单脑普通视觉）**：勾选“共享可见控件信息（Windows UIA / 辅助功能）”后，会向模型附带当前窗口的可见交互控件列表（名称、角色、状态、几何位置，最多约 60 个、受 4000 字符上限约束）；模型可返回 `{"action":"click","target":"c1"}`，由宿主映射到控件中心。点击前会重新确认同一控件（RuntimeId/名称/矩形/可见性）与目标窗口；控件变化、移动或不在原位置即拒绝，不降级乱点。UIA 与 macOS AX 共用 `uiControls` prompt、`target` 解析、受保护密码框与确认流程；该模式仍为单脑、每次控件点击需确认。
+- **坐标吸附（`uiaSnap`，Windows 默认开启）**：普通视觉、双脑、全自动、实时模式中，模型给出 x/y 坐标后、真正点击前，如果落点在 **激活类控件**（Button、SplitButton、Hyperlink、MenuItem、TabItem、CheckBox、RadioButton、ListItem、TreeItem、ComboBox）内或非常靠近（≤10 DIP 且 ≤控件短边 35%），会改点该控件中心；编辑框、滑块、文档、列表容器、自绘界面/棋盘不会被移动。`SKYDIVE_UIA_SNAP=0` 或 configure 传 `uiaSnap:false` 可关闭。UIA 超时/不可用时自动退回原始坐标，不阻塞普通点击。
+- **`点击这里` 升级**：Windows 上 UIA 可用时，鼠标下必须是**有名称、可见、可用**的按钮/链接/菜单项等激活控件；记录 RuntimeId、矩形与目标窗口，真正点击前再次查询，若鼠标移开、控件变化、控件移动或目标窗口变化则不发送点击；点击落在控件中心。UIA 未找到控件时拒绝（`SKYDIVE_UIA_POINTER_STRICT=0` 可退回旧的“按原鼠标坐标点击”）；UIA 辅助进程超时/不可用时自动退回旧行为。成功后该任务以“已点击”结束，不会连续重复点击。`SKYDIVE_UIA_DEBUG=1` 可输出 UIA 绑定/快照调试日志。
+- **安全/限制**：
+  - 自绘界面、游戏、象棋棋盘不会出现在 UIA 树里，因此 UIA 不会帮棋盘“找格子”，也不会误吸附棋盘；象棋仍需靠截图/标定或本地引擎。
+  - 首次 UIA 快照可能需要约 0.4–1 秒（PowerShell 启动 + 控件枚举）；之后同一进程通常几十到几百毫秒。只有 `uiaSnap` 的点击 / AX 模式需要时才查询，查询失败不影响视觉点击。
+  - 权限/完整性：低完整性进程无法读取更高完整性窗口的 UIA 树（会得到空树而不是报错）；请用正常启动的安装版（不要用带 `--no-sandbox` 的源码调试实例做 UIA 测试）。目标以管理员身份运行时也可能读不到，建议同权限运行。
+  - 该层只在 Windows 生效；macOS 仍用原有 AX。实时模式不启用控件 ID（保持 2 FPS 轻量流程），但会使用 `uiaSnap` 吸附坐标。
 
 ## 2. 配置
 
@@ -109,7 +122,7 @@ npm start
 npm test
 ```
 
-- 全量单元测试：**767 项，764 通过、3 跳过、0 失败**（本机实测；含上游 v0.6.1 测试、实时动作解析测试与新增的 `点击这里`/`点击它` 指针快捷测试）
+- 全量单元测试：**773 项，770 通过、3 跳过、0 失败**（本机实测；含上游 v0.6.1 测试、实时动作解析测试、指针快捷测试，以及新增的 UIA 吸附/协议/超时测试）
 - 桌面练习画布 E2E：`npm run test:desktop`（需要可用的 Electron 环境）
 - 实时模式设置页检查由本地开发脚本覆盖（未随仓库发布）
 

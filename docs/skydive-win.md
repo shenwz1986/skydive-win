@@ -7,6 +7,7 @@
 - **Two-mode settings** — *Realtime mode* (one switch: desktop control + full auto + Doubao realtime; does not require a normal vision model) and *Custom mode* (all original options). Realtime mode only needs `SKYDIVE_REALTIME_API_KEY`.
 - **Game / chess guidance** — for goals mentioning chess/xiangqi the prompt adds red-side `click2` move hints and an optional “Extra instructions” field for board calibration.
 - **Pointer shortcuts (inspired by OpenSkydive-Windows)** — `点击这里` / `click here` clicks at the current mouse position; `点击它` / `click it` follows the most recent mark. Available in vision, realtime and full-auto modes.
+- **Windows UIA controls, click snapping and UIA-bound Click here** — a persistent Windows PowerShell helper reads the target window's UI Automation tree: single-brain vision modes can select numbered controls (`target:"c1"`), coordinate clicks snap to the center of activation-only UIA controls, and `点击这里` is verified against the named button under the pointer before dispatch. No new Python/Node dependency.
 - **Upstream v0.6.1** — Windows HiDPI/UIPI/SendInput fixes, auto-run for routine steps, checkpointed pause/resume, direct browser navigation, Welcome/startup flow, one-line installers, updater, MCP improvements and more. Our full-auto mode remains as the stronger opt-in and disables upstream auto-run/task-review while active.
 
 We downloaded and studied the standalone Windows app `cyanseek/OpenSkydive-Windows` (v0.8.1, C#/WPF) and ported its pointer-guided interaction (`click here` / `click it`). Its native Windows OCR, UIA minimized-window reading/app launch and Excel/PowerPoint chart editing were evaluated but not ported (they require separate native Windows components).
@@ -37,6 +38,15 @@ Realtime mode steps:
 4. Optionally add board/grid hints in **Extra instructions**.
 5. Enable and enter a task, e.g. `操作当前开启的中国象棋红方，赢下本局`.
 
+## Windows UIA controls, click snapping and Click here
+
+Windows previously had no control-ID layer (only macOS AX); this version adds **UI Automation (UIA)** through a persistent Windows PowerShell 5.1 helper (`desktop/uia-helper.ps1`, managed by `desktop/uia.mjs`; no new Python/Node dependency).
+
+- **Control IDs (Custom mode → single-brain normal vision)**: enable “Share visible control metadata (Windows UIA / Accessibility)”. The model receives the visible interactive controls of the active window (name, role, states, geometry; at most ~60 controls and 4000 prompt chars) and may return `{"action":"click","target":"c1"}`. The host resolves the ID to the control center; immediately before dispatch it re-enumerates UIA and requires the same RuntimeId/name/rect, enabled, on-screen and in the same window. Changed/moved/stale controls are rejected without a coordinate fallback. It shares the existing `uiControls` prompt, `target` parsing, protected password fields and review flow with macOS AX; every control click still needs confirmation.
+- **Coordinate snapping (`uiaSnap`, on by default on Windows)**: for plain coordinate clicks in vision, dual, full-auto and realtime modes, if the point is on or very near (≤10 DIP and ≤35% of the shorter side) an activation-only control — Button, SplitButton, Hyperlink, MenuItem, TabItem, CheckBox, RadioButton, ListItem, TreeItem, ComboBox — the click moves to that control's center. Edits, sliders, documents, list containers and custom canvases/boards are never moved. Disable with `SKYDIVE_UIA_SNAP=0` or `uiaSnap:false`. A UIA timeout/unavailable falls back to the original coordinates.
+- **UIA-bound `点击这里`**: on Windows, when UIA is available the pointer must be on a named, visible, enabled activation control (button/link/menu item…); the host records its RuntimeId, rect and target window, re-queries immediately before clicking, and refuses the click if the pointer left, the control changed/moved, or the window changed. The click lands on the control center. No matching control → refuse (`SKYDIVE_UIA_POINTER_STRICT=0` restores the old raw-pointer fallback); helper timeout/unavailable → old behavior. After one successful pointer click the task ends with “clicked” instead of repeating. `SKYDIVE_UIA_DEBUG=1` logs binding/snapshot diagnostics.
+- **Limits**: custom-drawn UIs, games and chess boards have no UIA controls, so UIA never "finds squares" or snaps them; they still need screenshots/calibration or a local engine. A cold UIA snapshot is roughly 0.4–1 s (PowerShell startup + UIA enumeration); warm queries are usually tens to a few hundred ms. Low-integrity processes cannot read the UIA tree of higher-integrity windows (they see an empty tree); use the normally launched installed app, not a `--no-sandbox` source instance, for UIA tests. Realtime mode keeps its lightweight flow (no control IDs) but uses coordinate snapping.
+
 ## Measured performance (Windows 10, 1920×1080, 125% scaling)
 
 | Metric | Result |
@@ -54,7 +64,7 @@ Realtime mode steps:
 npm test
 ```
 
-767 tests: 764 pass, 3 skip, 0 fail on the development machine. The suite includes upstream v0.6.1 tests, new realtime action parsing (`click2`), realtime/auto configuration tests, and the new `click here` / `click it` pointer-shortcut tests.
+773 tests: 770 pass, 3 skip, 0 fail on the development machine. The suite includes upstream v0.6.1 tests, realtime action parsing (`click2`), realtime/auto configuration tests, pointer-shortcut tests, and new UIA snapping/protocol/timeout tests.
 
 ## Limitations and safety
 

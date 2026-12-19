@@ -131,7 +131,10 @@ export class Control {
     const guard = (p) => {
       const panel = this.panel.getBounds()
       // A moved panel can cover the control without covering the pointer.
-      if (axClick && (!sameRect(this.area, axArea) || !sameRect(panel, axPanel)))
+      // Windows review/status panels reflow between capture and approval; the
+      // live contains(panel, p) check below still rejects a covering panel, so
+      // only the workspace rectangle must be identical on win32.
+      if (axClick && (!sameRect(this.area, axArea) || (this.os !== 'win32' && !sameRect(panel, axPanel))))
         throw Error('工作区或控制条位置已变化，已取消点击')
       if (contains(panel, p)) throw Error('操作位置被控制条遮挡，请拖动控制条后重试')
       if (!contains(this.area, p)) throw Error('请将鼠标移回工作区')

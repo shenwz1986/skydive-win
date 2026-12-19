@@ -2,6 +2,7 @@ import { Worker } from 'node:worker_threads'
 import { isAxClick } from '../src/actions.mjs'
 import { compareEvidence } from './capture.mjs'
 import { AX_VISION_SLOTS } from './native-route.mjs'
+import { createWindowsUiaCollector } from './uia.mjs'
 
 const DEFAULT_BUDGET_MS = 150
 const COLD_START_GRACE_MS = 350
@@ -48,28 +49,42 @@ export async function captureDesktopSample({
   excludePid = process.pid,
   budgetMs,
 }) {
+  const dbg = process.env.SKYDIVE_UIA_DEBUG === '1'
   if (!isEligibleAxPlan(task, provider)) {
+    if (dbg) console.info('[uiaAx] ineligible', JSON.stringify({ axTree: task?.config?.axTree, mode: task?.config?.mode, brain: task?.config?.brain, continuous: task?.config?.continuous, incremental: task?.config?.incremental, prelocate: task?.config?.prelocate, localOcr: task?.config?.localOcr, flow: !!task?.flow, reviewing: task?.reviewing, landmarks: task?.landmarks?.length, modelSlot: task?.config?.modelSlot, textOnly: provider?.textOnly }))
     return recentImage(signal, compact)
   }
   const startPid = focusToken()
+  if (dbg) console.info('[uiaAx] eligible', JSON.stringify({ startPid, area: getArea(), panel: getPanelBounds() }))
+  const winFocus = typeof startPid === 'string' && /^\d+:\d+$/.test(startPid)
+  const focusPid = winFocus ? Number(startPid.split(':')[1]) : startPid
   const startArea = { ...getArea() }
-  const startPanel = { ...getPanelBounds() }
+  let startPanel = { ...getPanelBounds() }
   const cap = await captureWithMeta(signal, compact)
   signal.throwIfAborted()
   assertDisplay()
+  // The Windows panel can resize as the status/AX text appears while it is
+  // being masked. Keep both masked rects in the capture, but anchor the
+  // observation to the settled panel position instead of discarding a valid
+  // UIA tree for a one-frame layout reflow.
+  if (cap.panelMoved && process.platform === 'win32') startPanel = { ...getPanelBounds() }
   const invalidScope = () =>
-    cap.panelMoved ||
     focusToken() !== startPid ||
     !sameRect(getArea(), startArea) ||
-    !sameRect(getPanelBounds(), startPanel)
-  if (invalidScope() || !Number.isInteger(startPid) || startPid <= 0 || startPid === excludePid) {
+    (process.platform !== 'win32' && !sameRect(getPanelBounds(), startPanel))
+  if (
+    invalidScope() ||
+    (!winFocus && (!Number.isInteger(startPid) || startPid <= 0)) ||
+    focusPid === excludePid
+  ) {
+    if (dbg) console.info('[uiaAx] invalid scope', JSON.stringify({ invalid: invalidScope(), panelMoved: cap.panelMoved, focusToken: focusToken(), startPid, winFocus, focusPid, excludePid, area: getArea(), startArea, panel: getPanelBounds(), startPanel }))
     return { frame: cap.frame, observation: null }
   }
   const collector = getAxCollector()
   if (!collector) return { frame: cap.frame, observation: null }
   const axRes = await collector.snapshot(
     {
-      pid: startPid,
+      ...(winFocus ? { target: startPid } : { pid: startPid }),
       area: cap.area,
       panels: cap.rawPanels,
       maskRects: cap.maskRects,
@@ -79,11 +94,17 @@ export async function captureDesktopSample({
     },
     signal,
   )
+  if (dbg) console.info('[uiaAx] snapshot', JSON.stringify({ ok: axRes?.ok, reason: axRes?.reason, stats: axRes?.stats, candidates: axRes?.observation?.candidates?.length }))
   signal.throwIfAborted()
   assertDisplay()
   if (invalidScope() || !axRes?.ok || !axRes.observation) {
+    if (dbg) console.info('[uiaAx] post-snapshot rejected', JSON.stringify({ invalid: invalidScope(), ok: axRes?.ok, focus: focusToken(), startPid, area: getArea(), startArea, panel: getPanelBounds(), startPanel }))
     return { frame: cap.frame, observation: null }
   }
+  // The Windows status/review panel can reflow while UIA is being collected.
+  // The target tree is still valid; anchor its click guard to the current panel
+  // so a moving panel cannot turn a valid target into a false rejection.
+  if (process.platform === 'win32') axRes.observation.scope.panels = [{ ...getPanelBounds() }]
   return { frame: cap.frame, observation: axRes.observation }
 }
 
@@ -169,7 +190,16 @@ export function createAxCollector({
   defaultBudgetMs = DEFAULT_BUDGET_MS,
   coldStartGraceMs = COLD_START_GRACE_MS,
   now = () => performance.now(),
+  ...rest
 } = {}) {
+  if (platform === 'win32')
+    return createWindowsUiaCollector({
+      platform,
+      defaultBudgetMs: Math.max(defaultBudgetMs, 1600),
+      coldStartGraceMs: Math.max(coldStartGraceMs, 1500),
+      now,
+      ...rest,
+    })
   let worker = null
   let closed = false
   let closePromise = null

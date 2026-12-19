@@ -18,7 +18,11 @@ const planners = new Map([
 export const AX_VISION_SLOTS = new Set(['primary', 'alternate', 'deepseek', 'anthropic', 'chat'])
 
 export function supportsAxTree({ platform = process.platform, env = process.env } = {}) {
-  return platform === 'darwin' && env?.SKYDIVE_AX_TREE !== '0'
+  return (platform === 'darwin' || platform === 'win32') && env?.SKYDIVE_AX_TREE !== '0'
+}
+
+export function supportsUiaSnap({ platform = process.platform, env = process.env } = {}) {
+  return platform === 'win32' && env?.SKYDIVE_UIA_SNAP !== '0'
 }
 
 // Every source of a proposal (early, spoken step, typed or follow-up) uses
@@ -51,6 +55,9 @@ export async function verifyScreenGoal(plan, { goal, config, activity }, { frame
 
 export function executionSettings(options, config, textVerifier = false, fastDecider = false, runtime) {
   if (!['vision', 'local'].includes(options.mode)) throw Error('未知的后端')
+  const runtimeEnv = runtime?.env ?? process.env
+  const uiaSnap =
+    options.uiaSnap !== false && supportsUiaSnap({ platform: runtime?.platform ?? process.platform, env: runtimeEnv })
   if (options.desktop === true && options.realtime === true && !options.guide) {
     if (!config.realtimeKey) throw Error('未配置豆包语音 API Key（SKYDIVE_REALTIME_API_KEY）')
     return {
@@ -79,6 +86,7 @@ export function executionSettings(options, config, textVerifier = false, fastDec
       incremental: false,
       continuous: false,
       prelocate: false,
+      uiaSnap,
     }
   }
   const vision = options.mode === 'vision'
@@ -113,6 +121,7 @@ export function executionSettings(options, config, textVerifier = false, fastDec
       .slice(0, 1200),
     localOcr: desktop && (vision ? provider.textOnly : options.localOcr === true),
     axTree,
+    uiaSnap: desktop && uiaSnap,
     verifyGoal: !!(options.verifyGoal && textVerifier && provider.textOnly && !options.guide),
     reviseGoal: !!(vision && !options.guide && (provider.textOnly || fastDecision)),
     autoApprove,

@@ -62,6 +62,8 @@ const sources = {
     'speech-pool.mjs',
     'speech.mjs',
     'text-model.mjs',
+    'uia.mjs',
+    'uia-helper.ps1',
     'updater.mjs',
     'valen-decision.mjs',
     'vision.mjs',

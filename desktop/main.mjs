@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto'
 import { appendFileSync, writeFileSync } from 'node:fs'
-import { delay, isAxClick, lowRiskClick, observedLabel, ocrTarget, pointerAction, toPoint } from '../src/actions.mjs'
+import { action, delay, isAxClick, isClickHereGoal, lowRiskClick, observedLabel, ocrTarget, pointerAction, toPoint } from '../src/actions.mjs'
 import { checkReplan, checkRisk, confirmListSelection, stepEvidence, decideSpeech, decisionReviewer, expectedEffect, riskReview, routeSpeech } from './dual-brain.mjs'
 import { buildDeciders, configureExecution, developmentDecisions } from './decision-provider.mjs'
 import { DuplexPreview } from './duplex-preview.mjs'
@@ -32,6 +32,7 @@ import { createOcrReader, resolveLabel } from './ocr.mjs'
 import { screenRows, textPlan } from './text-model.mjs'
 import { nativePlanner as createNativePlanner, supportsAxTree, verifyScreenGoal, visualReviewer } from './native-route.mjs'
 import { landmarks } from './landmarks.mjs'
+import { snapObservationPoint } from './uia.mjs'
 import { indexDeepSeek } from './deepseek-vision.mjs'
 import { ControlIndex } from './control-index.mjs'
 import { planWithGoalCheck, requiresSave } from './goal-check.mjs'
@@ -81,6 +82,9 @@ const prefs = (file) => ({
 })
 let selecting = null
 let lastMark = null
+let uiaSnapCache = { key: '', at: 0, observation: null }
+const uiaPointer = Symbol('uiaPointer')
+const pointerSeen = new WeakSet()
 let win,
   overlay,
   control,
@@ -150,8 +154,16 @@ function timing(stage, start) {
     console.info('timing', stage, Math.round(performance.now() - start))
 }
 
+// Windows UIA also serves the coordinate-snap layer when the AX target-ID
+// option is off. macOS AX remains exclusively the AX-tree collector.
+function getUiaCollector() {
+  if (!control || process.platform !== 'win32' || !supportsAxTree()) return null
+  if (!axCollector) axCollector = createAxCollector()
+  return axCollector
+}
 function getAxCollector() {
   if (!control || !session.config.axTree || !supportsAxTree()) return null
+  if (process.platform === 'win32') return getUiaCollector()
   if (!axCollector) axCollector = createAxCollector()
   return axCollector
 }
@@ -597,10 +609,140 @@ function realtimeInstructions(task) {
 // "click here" clicks the current mouse position; "click it" follows the last
 // mark, so a mark made earlier (even in the previous task) can be confirmed and
 // clicked without screenshot-based coordinate guessing.
-function pointerClick(task) {
+function uiaTargetToken() {
+  if (!control || process.platform !== 'win32' || !supportsAxTree()) return null
+  const target = control.target || control.driver.foreground?.()
+  return typeof target === 'string' && /^\d+:\d+$/.test(target) ? target : null
+}
+
+// "Click here" is bound to the actionable UIA control currently under the
+// pointer, like OpenSkydive-Windows' CursorButton: named, visible, enabled and
+// button-like. The click lands on that control's center, and the binding is
+// re-checked immediately before dispatch. Timeouts fall back to the old raw
+// pointer coordinate; a healthy UIA that finds no control refuses the click.
+async function pointerClick(task, signal) {
   if (!control) return null
   const raw = task.revisions?.at(-1) ?? task.goal
-  return pointerAction(raw, { point: control.sample, area: control.area, lastMark })
+  const pointed = pointerAction(raw, { point: control.sample, area: control.area, lastMark })
+  if (!pointed || !isClickHereGoal(raw) || process.platform !== 'win32' || !supportsAxTree()) return pointed
+  const collector = getUiaCollector()
+  const target = uiaTargetToken()
+  if (!collector || !target) return pointed
+  const start = { ...control.sample }
+  if (process.env.SKYDIVE_UIA_DEBUG === '1')
+    console.info('[uiaPointer] start', JSON.stringify({ target, area: control.area, start, scale: control.display?.scaleFactor }))
+  let res
+  try {
+    res = await collector.pointer(
+      {
+        target,
+        point: start,
+        area: { ...control.area },
+        display: control.display,
+        excludePid: process.pid,
+        panels: [win.getBounds()],
+      },
+      signal,
+    )
+  } catch {
+    return pointed
+  }
+  if (!res.ok) {
+    if (process.env.SKYDIVE_UIA_DEBUG === '1') console.info('[uiaPointer] result', JSON.stringify(res))
+    if (res.reason === 'no_named_control' || res.reason === 'no_window') {
+      if (process.env.SKYDIVE_UIA_POINTER_STRICT !== '0')
+        throw Error('请把鼠标指向一个有名称的可见按钮、链接或菜单项（UIA 未找到控件）；未发送点击')
+      return pointed
+    }
+    // Helper unavailable/timed out: keep the previous raw-pointer behaviour.
+    return pointed
+  }
+  const c = res.control
+  if (process.env.SKYDIVE_UIA_DEBUG === '1') console.info('[uiaPointer] control', JSON.stringify(c))
+  const now = control.sample
+  if (Math.hypot((now?.x ?? start.x) - start.x, (now?.y ?? start.y) - start.y) > 3)
+    throw Error('鼠标已移动，未发送点击')
+  if (c.pid && c.pid !== Number(target.split(':')[1])) throw Error('控件不属于当前目标窗口，未发送点击')
+  const built = action({ name: 'click', x: c.x, y: c.y })
+  Object.defineProperty(built, uiaPointer, {
+    value: { runtimeId: c.runtimeId, name: c.name, role: c.role, rawRect: c.rawRect, target, pid: c.pid },
+    enumerable: false,
+  })
+  return built
+}
+
+// Coordinate snapping: only activation-only UIA controls, only when the
+// proposed point is on/next to them. Custom canvases and games expose none and
+// pass through untouched.
+async function snapWithUia(a, cfg, signal) {
+  if (!control || process.platform !== 'win32' || !cfg?.uiaSnap || cfg.axTree || !supportsAxTree()) return null
+  if (!['click', 'rightClick', 'doubleClick'].includes(a?.name) || a.x == null || a.y == null) return null
+  if (isAxClick(a) || a[ocrTarget] || a[uiaPointer]) return null
+  const target = uiaTargetToken()
+  const collector = getUiaCollector()
+  if (!target || !collector) return null
+  const area = { ...control.area }
+  const key = [target, area.x, area.y, area.width, area.height].join('|')
+  const now = Date.now()
+  let observation = uiaSnapCache.key === key && now - uiaSnapCache.at < 900 ? uiaSnapCache.observation : null
+  if (!observation) {
+    let res
+    try {
+      res = await collector.snapshot(
+        { target, area, panels: [win.getBounds()], display: control.display, excludePid: process.pid },
+        signal,
+      )
+    } catch {
+      return null
+    }
+    if (!res.ok || !res.observation) return null
+    observation = res.observation
+    uiaSnapCache = { key, at: Date.now(), observation }
+  }
+  return snapObservationPoint(observation, { x: a.x, y: a.y }, area)
+}
+
+async function verifyPointerBinding(a, pointer, signal) {
+  if (!control || process.platform !== 'win32' || !pointer) throw Error('UIA 不可用，已取消点击')
+  const collector = getUiaCollector()
+  const target = uiaTargetToken()
+  if (!collector || !target || target !== pointer.target) throw Error('目标窗口已变化，未发送点击')
+  const sample = { ...control.sample }
+  if (process.env.SKYDIVE_UIA_DEBUG === '1')
+    console.info('[uiaVerify]', JSON.stringify({ target, pointer, sample, area: control.area }))
+  const res = await collector.pointer(
+    {
+      target,
+      point: sample,
+      area: { ...control.area },
+      display: control.display,
+      excludePid: process.pid,
+      panels: [win.getBounds()],
+    },
+    signal,
+  )
+  if (!res.ok || !res.control) throw Error('鼠标下的控件已变化，未发送点击')
+  if (process.env.SKYDIVE_UIA_DEBUG === '1') console.info('[uiaVerify] result', JSON.stringify(res))
+  const c = res.control
+  if (pointer.runtimeId && c.runtimeId !== pointer.runtimeId) throw Error('按钮已变化，未发送点击')
+  const before = pointer.rawRect || {}
+  if (
+    Math.abs((c.rawRect?.x ?? 0) - (before.x ?? 0)) > 4 ||
+    Math.abs((c.rawRect?.y ?? 0) - (before.y ?? 0)) > 4 ||
+    Math.abs((c.rawRect?.width ?? 0) - (before.width ?? 0)) > 4 ||
+    Math.abs((c.rawRect?.height ?? 0) - (before.height ?? 0)) > 4
+  )
+    throw Error('按钮已移动，未发送点击')
+  if (
+    sample.x < c.rawRect.x ||
+    sample.x > c.rawRect.x + c.rawRect.width ||
+    sample.y < c.rawRect.y ||
+    sample.y > c.rawRect.y + c.rawRect.height
+  )
+    throw Error('鼠标已移出按钮，未发送点击')
+  a.x = c.x
+  a.y = c.y
+  return c
 }
 
 async function realtimePlan(task, signal) {
@@ -709,7 +851,10 @@ const host = {
     if (!control || !session.config.axTree || !supportsAxTree() || !axCollector) {
       return Promise.resolve({ ok: false, reason: 'ax_unavailable' })
     }
-    return axCollector.hitTest({ ...request, excludePid: process.pid }, signal)
+    return axCollector.hitTest(
+      { ...request, excludePid: process.pid, scale: control.display?.scaleFactor ?? 1, display: control.display },
+      signal,
+    )
   },
   async recheck(before, a, signal, compact) {
     mark({ name: 'clearPreview' })
@@ -775,8 +920,12 @@ const host = {
     executedActions.set(task.activity, { action, scene: decisionScenes.get(task.activity) })
   },
   async plan(task, signal) {
-    const pointed = pointerClick(task)
-    if (pointed) return [pointed]
+    if (pointerSeen.has(task.activity)) return [{ name: 'done', text: '已点击' }]
+    const pointed = await pointerClick(task, signal)
+    if (pointed) {
+      pointerSeen.add(task.activity)
+      return [pointed]
+    }
     if (task.config.realtime) return await realtimePlan(task, signal)
     const flow = task.flow
     let feedback
@@ -959,6 +1108,8 @@ const host = {
     const inference = performance.now()
     const native = nativePlanner(task.config.modelSlot, provider)
     const axContext = control && task.config.axTree && !scene ? task.axContext : null
+    if (process.env.SKYDIVE_UIA_DEBUG === '1')
+      console.info('[uiaPlan]', JSON.stringify({ axTree: task.config.axTree, axContext: !!task.axContext, controls: !!task.controls, landmarks: task.landmarks?.length, flow: !!task.flow, reviewing: task.reviewing, goal: task.goal }))
     const view = {
       ...task,
       controls: control ? undefined : (scene?.controls ?? geometry),
@@ -977,6 +1128,17 @@ const host = {
     const started = performance.now()
     if (cfg.desktop) {
       if (!control) throw Error('桌面控制已退出')
+      const pointer = a[uiaPointer]
+      if (pointer) await verifyPointerBinding(a, pointer, signal)
+      else if (cfg.uiaSnap && !cfg.axTree) {
+        const snap = await snapWithUia(a, cfg, signal).catch(() => null)
+        if (snap) {
+          a.x = snap.x
+          a.y = snap.y
+          if (process.env.SKYDIVE_TIMINGS === '1')
+            console.info('timing', 'uiaSnap', JSON.stringify({ id: snap.id, name: snap.name, role: snap.role, inside: snap.inside }))
+        }
+      }
       mark({ name: 'clearPreview' })
       await dodgePanelFor(a, signal)
       if (process.platform === 'darwin' && a.messageReview && win.isFocused() && control.target) {
@@ -1215,6 +1377,7 @@ function dispose() {
     void axCollector.close()
     axCollector = null
   }
+  uiaSnapCache = { key: '', at: 0, observation: null }
   control?.close()
   control = null
   if (overlay && !overlay.isDestroyed()) overlay.destroy()
@@ -1414,7 +1577,11 @@ async function configure(options, notify = true) {
       makePanel()
     } else if (wasDesktop) makeStudio()
     session.config = settings
+    uiaSnapCache = { key: '', at: 0, observation: null }
+    if (process.env.SKYDIVE_UIA_DEBUG === '1')
+      console.info('[uiaCfg]', JSON.stringify({ axTree: settings.axTree, uiaSnap: settings.uiaSnap, modelSlot: settings.modelSlot, mode: settings.mode, speed: settings.speed, brain: settings.brain, autoApprove: settings.autoApprove }))
     if (settings.axTree) getAxCollector()?.warmup()
+    if (settings.uiaSnap && process.platform === 'win32') getUiaCollector()?.warmup()
   } catch (e) {
     dispose()
     makeStudio()
@@ -1499,7 +1666,11 @@ function capabilities() {
     axTree: {
       supported: axSupported,
       disabledByEnv: process.env.SKYDIVE_AX_TREE === '0',
-      trusted: axSupported ? Boolean(systemPreferences.isTrustedAccessibilityClient?.(false)) : false,
+      trusted: axSupported
+        ? process.platform === 'win32'
+          ? true
+          : Boolean(systemPreferences.isTrustedAccessibilityClient?.(false))
+        : false,
     },
   }
 }

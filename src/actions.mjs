@@ -476,17 +476,28 @@ export function toNormalized(point, area) {
   }
 }
 
+export function isClickHereGoal(goal) {
+  return (
+    typeof goal === 'string' &&
+    /^(?:点击这里|点这里|点这|click here|click the cursor|click cursor)[。.!！]?$/i.test(goal.trim())
+  )
+}
+
+export function isClickItGoal(goal) {
+  return typeof goal === 'string' && /^(?:点击它|点它|click it|click that)[。.!！]?$/i.test(goal.trim())
+}
+
 // Windows-style pointer shortcuts: "click here" uses the current mouse
 // position; "click it" follows the most recent mark. Both avoid screenshot
 // coordinate guessing for buttons the user can already point at.
 export function pointerAction(goal, { point, area, lastMark } = {}) {
   if (typeof goal !== 'string') return null
   const text = goal.trim()
-  if (/^(?:点击这里|点这里|点这|click here|click the cursor|click cursor)[。.!！]?$/i.test(text)) {
+  if (isClickHereGoal(text)) {
     const normalized = toNormalized(point, area)
     return normalized ? action({ name: 'click', x: normalized.x, y: normalized.y }) : null
   }
-  if (/^(?:点击它|点它|click it|click that)[。.!！]?$/i.test(text) && lastMark)
+  if (isClickItGoal(text) && lastMark)
     return action({ name: 'click', x: lastMark.x, y: lastMark.y })
   return null
 }
